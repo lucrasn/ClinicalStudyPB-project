@@ -62,7 +62,7 @@ class PatientControllerTest {
                 4L, "Outro Estudo", StudyStatus.RECRUITMENT, 40L, CandidateStatus.INVITED, null, null);
         when(service.list(PatientAccountStatus.PENDING_ACTIVATION, "ana")).thenReturn(List.of(
                 new PatientAccountView(1L, "Ana", "ana@t.local", PatientAccountStatus.PENDING_ACTIVATION,
-                        true, EXPIRES_AT, null, List.of(included, invited))));
+                        true, false, EXPIRES_AT, null, List.of(included, invited))));
 
         mockMvc.perform(get(PATIENTS_URL).param("status", "PENDING_ACTIVATION").param("search", "ana"))
                 .andExpect(status().isOk())
@@ -72,6 +72,7 @@ class PatientControllerTest {
                 .andExpect(jsonPath("$[0].email").value("ana@t.local"))
                 .andExpect(jsonPath("$[0].accountStatus").value("PENDING_ACTIVATION"))
                 .andExpect(jsonPath("$[0].hasActiveParticipation").value(true))
+                .andExpect(jsonPath("$[0].staffAccount").value(false))
                 .andExpect(jsonPath("$[0].activationExpiresAt").value("2026-12-01T18:00:00Z"))
                 .andExpect(jsonPath("$[0].archivedAt").doesNotExist())
                 .andExpect(jsonPath("$[0].studies[0].studyId").value(3))
@@ -119,7 +120,7 @@ class PatientControllerTest {
     @Test
     void deactivateReturnsDeactivatedAccountAndMapsConflictsAndNotFound() throws Exception {
         when(service.deactivate(5L)).thenReturn(new PatientAccountView(
-                5L, "Eva", "eva@t.local", PatientAccountStatus.DEACTIVATED, false, null, null, List.of()));
+                5L, "Eva", "eva@t.local", PatientAccountStatus.DEACTIVATED, false, false, null, null, List.of()));
         when(service.deactivate(6L)).thenThrow(new PatientConflictException(
                 PatientConflictException.PATIENT_HAS_ACTIVE_PARTICIPATION, "Participação ativa."));
         when(service.deactivate(7L)).thenThrow(new PatientConflictException(
@@ -149,7 +150,7 @@ class PatientControllerTest {
     @Test
     void archiveExpiredReturnsArchivedAccountAndMapsNotExpiredConflict() throws Exception {
         when(service.archiveExpired(9L)).thenReturn(new PatientAccountView(
-                9L, "Gil", "gil@t.local", PatientAccountStatus.ARCHIVED, false, null, ARCHIVED_AT, List.of()));
+                9L, "Gil", "gil@t.local", PatientAccountStatus.ARCHIVED, false, false, null, ARCHIVED_AT, List.of()));
         when(service.archiveExpired(10L)).thenThrow(new PatientConflictException(
                 PatientConflictException.PATIENT_NOT_EXPIRED, "Convite ainda válido."));
 

@@ -51,4 +51,18 @@ class PatientQueryRepositoryTest {
         assertFalse(repository.hasActiveParticipation(2L));
         assertTrue(repository.hasActiveParticipation(3L));
     }
+
+    @Test
+    void candidateAndResearcherChecksTreatNullOrFalseAsFalse() {
+        PatientQueryRepository repository = new PatientQueryRepository(jdbc);
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class), eq(1L))).thenReturn(null);
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class), eq(2L))).thenReturn(Boolean.TRUE);
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class), eq(1L), eq(1L))).thenReturn(Boolean.FALSE);
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class), eq(2L), eq(2L))).thenReturn(Boolean.TRUE);
+
+        assertFalse(repository.hasCandidateOrParticipation(1L));
+        assertTrue(repository.hasCandidateOrParticipation(2L));
+        assertFalse(repository.hasResearcherMembership(1L));
+        assertTrue(repository.hasResearcherMembership(2L));
+    }
 }

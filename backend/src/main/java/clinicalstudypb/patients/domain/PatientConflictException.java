@@ -18,6 +18,9 @@ public class PatientConflictException extends RuntimeException {
     /** Conta não está em situação {@code EXPIRED} e não pode ser arquivada como expirada. */
     public static final String PATIENT_NOT_EXPIRED = "PATIENT_NOT_EXPIRED";
 
+    /** Conta da equipe ou com vínculo {@code RESEARCHER}, gerida pelo administrador em {@code /api/users}. */
+    public static final String STAFF_ACCOUNT_MANAGED_IN_USERS = "STAFF_ACCOUNT_MANAGED_IN_USERS";
+
     private final String code;
 
     /**

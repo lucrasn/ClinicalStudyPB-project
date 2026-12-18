@@ -9,6 +9,8 @@ import clinicalstudypb.candidates.domain.InvalidCandidateException;
 import clinicalstudypb.candidates.infrastructure.CandidateRepository;
 import clinicalstudypb.consent.domain.ConsentStatus;
 import clinicalstudypb.consent.infrastructure.SimulatedConsentRepository;
+import clinicalstudypb.memberships.application.StudyMembershipSyncService;
+import clinicalstudypb.memberships.domain.StudyRole;
 import clinicalstudypb.participants.infrastructure.ParticipantRepository;
 import clinicalstudypb.shared.CurrentActor;
 import clinicalstudypb.shared.ResourceNotFoundException;
@@ -52,6 +54,7 @@ public class CandidateService {
     private final SimulatedConsentRepository consentRepository;
     private final ParticipantRepository participantRepository;
     private final CurrentActor currentActor;
+    private final StudyMembershipSyncService membershipSyncService;
 
     /**
      * Recebe os repositórios e serviços necessários para o ciclo de vida da candidatura.
@@ -63,11 +66,12 @@ public class CandidateService {
      * @param consentRepository repositório de consentimentos simulados
      * @param participantRepository repositório de participantes incluídos
      * @param currentActor provedor do usuário autenticado na requisição
+     * @param membershipSyncService sincronização atômica de vínculos por estudo (RF31)
      */
     public CandidateService(CandidateRepository candidateRepository, StudyService studyService,
                             UserService userService, CandidateInvitationService invitationService,
                             SimulatedConsentRepository consentRepository, ParticipantRepository participantRepository,
-                            CurrentActor currentActor) {
+                            CurrentActor currentActor, StudyMembershipSyncService membershipSyncService) {
         this.candidateRepository = candidateRepository;
         this.studyService = studyService;
         this.userService = userService;
@@ -75,6 +79,7 @@ public class CandidateService {
         this.consentRepository = consentRepository;
         this.participantRepository = participantRepository;
         this.currentActor = currentActor;
+        this.membershipSyncService = membershipSyncService;
     }
 
     /**
@@ -90,18 +95,30 @@ public class CandidateService {
     @Transactional
     public Registration create(Long studyId, String name, Integer age, String email, String phone) {
         String normalizedPhone = normalizePhone(phone);
-        requireRecruitment(studyId);
+        Study study = requireRecruitment(studyId);
         String displayName = normalizeDisplayName(name);
         String normalizedEmail = email.strip().toLowerCase(Locale.ROOT);
         User user = userService.findLockedByEmail(normalizedEmail).orElse(null);
-        if (user != null && user.getRole() != UserRole.PARTICIPANT) {
+        if (user != null
+                && (user.getRole() == UserRole.ADMINISTRATOR || user.getRole() == UserRole.COORDINATOR)) {
             throw new CandidateConflictException("EMAIL_BELONGS_TO_STAFF", "O e-mail pertence à equipe.");
+        }
+        if (user != null && (study.getResponsibleUserId().equals(user.getId())
+                || membershipSyncService.existsByUserIdAndStudyIdAndRole(
+                        user.getId(), studyId, StudyRole.RESEARCHER))) {
+            throw new CandidateConflictException(
+                    "USER_ALREADY_RESEARCHER_IN_STUDY",
+                    "A conta já possui vínculo de pesquisador neste estudo.");
         }
         if (user != null && candidateRepository.existsByStudyIdAndUserIdAndCancelledAtIsNull(studyId, user.getId())) {
             throw new CandidateConflictException("CANDIDATE_ALREADY_IN_STUDY",
                     "O candidato já está cadastrado no estudo.");
         }
-        if (user != null && (!user.isActive() || user.isActivationPending())) {
+        if (user != null && user.getRole() == UserRole.RESEARCHER) {
+            if (!user.isActive() || user.isArchived()) {
+                throw new CandidateConflictException("PARTICIPANT_ACCOUNT_DEACTIVATED", "Conta desativada.");
+            }
+        } else if (user != null && (!user.isActive() || user.isActivationPending())) {
             Optional<CandidateActivationInvite> invitation = invitationService.find(user.getId());
             if (!user.isActivationPending()
                     || (invitation.isPresent() && invitation.get().getUsedAt() != null)) {
@@ -115,6 +132,7 @@ public class CandidateService {
         Candidate candidate = new Candidate(studyId, displayName, normalizeNameKey(displayName),
                 age, normalizedEmail, normalizedPhone, user.getId());
         candidate = candidateRepository.saveAndFlush(candidate);
+        membershipSyncService.ensureParticipantMembership(studyId, user.getId(), currentActor.userId());
         CandidateInvitationService.IssuedCode code = null;
         if (user.isActivationPending()) {
             user.clearArchivedAt();
@@ -201,6 +219,7 @@ public class CandidateService {
         }
         candidate.cancel(normalizedReason, Instant.now().truncatedTo(ChronoUnit.MICROS), currentActor.userId());
         Candidate saved = candidateRepository.saveAndFlush(candidate);
+        membershipSyncService.removeParticipantMembership(studyId, candidate.getUserId());
         User user = lockUser(candidate.getUserId());
         if (user.isActivationPending()
                 && !candidateRepository.existsByUserIdAndCancelledAtIsNull(user.getId())) {
@@ -303,11 +322,12 @@ public class CandidateService {
         }
     }
 
-    private void requireRecruitment(Long studyId) {
+    private Study requireRecruitment(Long studyId) {
         Study study = studyService.lockForCandidateRegistration(studyId);
         if (study.getStatus() != StudyStatus.RECRUITMENT) {
             throw new CandidateConflictException("STUDY_NOT_RECRUITING", "O estudo não está em recrutamento.");
         }
+        return study;
     }
 
     private String normalizeDisplayName(String name) {

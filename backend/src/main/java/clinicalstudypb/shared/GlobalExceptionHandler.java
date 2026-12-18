@@ -5,6 +5,7 @@ import clinicalstudypb.candidates.domain.InvalidCandidateException;
 import clinicalstudypb.candidates.domain.InvalidEligibilityEvaluationException;
 import clinicalstudypb.consent.domain.ConsentConflictException;
 import clinicalstudypb.consent.domain.ConsentDecidedByCandidateException;
+import clinicalstudypb.memberships.domain.StudyMembershipConflictException;
 import clinicalstudypb.monitoring.domain.InvalidMonitoringFilterException;
 import clinicalstudypb.participants.domain.InclusionConflictException;
 import clinicalstudypb.participants.domain.InvalidWithdrawalException;
@@ -292,6 +293,19 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(PatientConflictException.class)
     public ProblemDetail handlePatientConflict(PatientConflictException exception) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
+        problem.setProperty("code", exception.getCode());
+        return problem;
+    }
+
+    /**
+     * Responde com 409 e código estável para conflitos nos vínculos por estudo (RF31).
+     *
+     * @param exception erro de conflito em vínculos de estudo
+     * @return detalhe HTTP com propriedade {@code code}
+     */
+    @ExceptionHandler(StudyMembershipConflictException.class)
+    public ProblemDetail handleStudyMembershipConflict(StudyMembershipConflictException exception) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
         problem.setProperty("code", exception.getCode());
         return problem;

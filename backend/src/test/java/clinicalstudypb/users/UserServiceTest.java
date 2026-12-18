@@ -10,6 +10,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import clinicalstudypb.memberships.application.StudyMembershipSyncService;
+import clinicalstudypb.memberships.domain.StudyRole;
 import clinicalstudypb.shared.CurrentActor;
 import clinicalstudypb.shared.ResourceNotFoundException;
 import clinicalstudypb.users.application.UserService;
@@ -46,13 +48,16 @@ class UserServiceTest {
     @Mock
     private CurrentActor currentActor;
 
+    @Mock
+    private StudyMembershipSyncService membershipSyncService;
+
     private PasswordEncoder passwordEncoder;
     private UserService userService;
 
     @BeforeEach
     void setUp() {
         passwordEncoder = new PasswordEncodingConfig().passwordEncoder();
-        userService = new UserService(userRepository, passwordEncoder, currentActor);
+        userService = new UserService(userRepository, passwordEncoder, currentActor, membershipSyncService);
     }
 
     @Test
@@ -261,6 +266,32 @@ class UserServiceTest {
         User staff = new User("Pesquisador", "staff@example.com", "{bcrypt}hash", UserRole.RESEARCHER);
         assertThrows(IllegalStateException.class, activeParticipant::suspendPendingActivation);
         assertThrows(IllegalStateException.class, staff::suspendPendingActivation);
+    }
+
+    @Test
+    void rf31ProtectionsBlockPromotionDeactivationAndDeletionWithMemberships() {
+        User researcher = userWithId(5L, "Pesq Híbrida", "hibrida@example.com", UserRole.RESEARCHER);
+        when(userRepository.findById(5L)).thenReturn(Optional.of(researcher));
+        when(currentActor.userId()).thenReturn(1L);
+        when(membershipSyncService.existsByUserIdAndRole(5L, StudyRole.PARTICIPANT)).thenReturn(true);
+        when(membershipSyncService.hasActiveParticipation(5L)).thenReturn(true);
+        when(membershipSyncService.existsByUserId(5L)).thenReturn(true);
+
+        UserConflictException promoteToCoord = assertThrows(UserConflictException.class,
+                () -> userService.updateUser(5L, "Pesq", "hibrida@example.com", UserRole.COORDINATOR));
+        UserConflictException promoteToAdmin = assertThrows(UserConflictException.class,
+                () -> userService.updateUser(5L, "Pesq", "hibrida@example.com", UserRole.ADMINISTRATOR));
+        UserConflictException deactivateError = assertThrows(UserConflictException.class,
+                () -> userService.deactivateUser(5L));
+        UserConflictException deleteError = assertThrows(UserConflictException.class,
+                () -> userService.deleteUser(5L));
+
+        assertEquals(UserConflictException.USER_HAS_PARTICIPANT_MEMBERSHIP, promoteToCoord.getCode());
+        assertEquals(UserConflictException.USER_HAS_PARTICIPANT_MEMBERSHIP, promoteToAdmin.getCode());
+        assertEquals(UserConflictException.PATIENT_HAS_ACTIVE_PARTICIPATION, deactivateError.getCode());
+        assertEquals(UserConflictException.USER_HAS_STUDY_MEMBERSHIP, deleteError.getCode());
+        assertTrue(researcher.isActive());
+        verify(userRepository, never()).delete(any(User.class));
     }
 
     private User userWithId(Long id, String name, String email, UserRole role) {

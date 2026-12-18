@@ -9,6 +9,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import clinicalstudypb.memberships.application.StudyMembershipSyncService;
+import clinicalstudypb.memberships.domain.StudyMembershipConflictException;
+import clinicalstudypb.memberships.domain.StudyRole;
 import clinicalstudypb.shared.ResourceNotFoundException;
 import clinicalstudypb.participants.application.ParticipantLookup;
 import clinicalstudypb.shared.CurrentActor;
@@ -92,13 +95,16 @@ class StudyServiceTest {
     @Mock
     private ParticipantLookup participantLookup;
 
+    @Mock
+    private StudyMembershipSyncService membershipSyncService;
+
     private StudyService studyService;
 
     @BeforeEach
     void setUp() {
         studyService = new StudyService(studyRepository, userService, historyRepository,
                 currentActor, jdbc, readinessProvider, participantLookup, schedulingLifecycleProvider,
-                withdrawalRequestLifecycleProvider);
+                withdrawalRequestLifecycleProvider, membershipSyncService);
         org.mockito.Mockito.lenient().when(currentActor.userId()).thenReturn(7L);
     }
 
@@ -483,6 +489,30 @@ class StudyServiceTest {
         when(studyRepository.findById(99L)).thenReturn(Optional.empty());
 
         assertThrows(ResourceNotFoundException.class, () -> studyService.getStudy(99L));
+    }
+
+    @Test
+    void updateStudyRejectsParticipantInSameStudyAndAllowsHybridResearcherMember() {
+        Study study = study("Estudo", 10);
+        when(studyRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(study));
+        when(userService.getUser(11L)).thenReturn(userWithRole(UserRole.PARTICIPANT));
+        when(membershipSyncService.existsByUserIdAndStudyIdAndRole(11L, 3L, StudyRole.PARTICIPANT))
+                .thenReturn(true);
+
+        StudyMembershipConflictException conflict = assertThrows(StudyMembershipConflictException.class,
+                () -> studyService.updateStudy(3L, "Estudo", "Objetivo", 11L, START_DATE, END_DATE, 10));
+        assertEquals(StudyMembershipConflictException.USER_ALREADY_PARTICIPANT_IN_STUDY, conflict.getCode());
+
+        User hybridParticipant = userWithRole(UserRole.PARTICIPANT);
+        when(userService.getUser(12L)).thenReturn(hybridParticipant);
+        when(membershipSyncService.existsByUserIdAndStudyIdAndRole(12L, 3L, StudyRole.PARTICIPANT))
+                .thenReturn(false);
+        when(membershipSyncService.existsByUserIdAndStudyIdAndRole(12L, 3L, StudyRole.RESEARCHER))
+                .thenReturn(true);
+
+        Study updated = studyService.updateStudy(3L, "Estudo", "Objetivo", 12L, START_DATE, END_DATE, 10);
+        assertEquals(12L, updated.getResponsibleUserId());
+        verify(membershipSyncService).ensureResearcherMembership(3L, 12L, 7L);
     }
 
     private Study study(String title, int participantLimit) {

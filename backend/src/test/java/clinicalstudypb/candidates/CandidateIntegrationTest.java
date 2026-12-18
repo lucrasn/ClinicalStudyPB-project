@@ -111,10 +111,14 @@ class CandidateIntegrationTest extends IntegrationTestSupport {
     @Test
     void staffEmailIsRejectedWithoutCreatingCandidate() throws Exception {
         long beforeUsers = userRepository.count();
+        create(study.getId(), "{\"name\":\"Coordenadora\",\"age\":42,"
+                + "\"email\":\"CANDIDATE.COORDINATOR@test.local\",\"phone\":\"83999990000\"}")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("EMAIL_BELONGS_TO_STAFF"));
         create(study.getId(), "{\"name\":\"Pesquisador\",\"age\":42,"
                 + "\"email\":\"CANDIDATE.RESEARCHER@test.local\",\"phone\":\"83999990000\"}")
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("EMAIL_BELONGS_TO_STAFF"));
+                .andExpect(jsonPath("$.code").value("USER_ALREADY_RESEARCHER_IN_STUDY"));
         assertEquals(0, candidateRepository.count());
         assertEquals(beforeUsers, userRepository.count());
     }

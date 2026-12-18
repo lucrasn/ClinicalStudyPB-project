@@ -1,5 +1,7 @@
 package clinicalstudypb.users.application;
 
+import clinicalstudypb.memberships.application.StudyMembershipSyncService;
+import clinicalstudypb.memberships.domain.StudyRole;
 import clinicalstudypb.shared.CurrentActor;
 import clinicalstudypb.shared.ResourceNotFoundException;
 import clinicalstudypb.users.domain.EmailAlreadyInUseException;
@@ -34,18 +36,24 @@ public class UserService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final CurrentActor currentActor;
+    private final StudyMembershipSyncService membershipSyncService;
 
     /**
-     * Recebe as dependências de persistência, codificação de senha e ator autenticado.
+     * Recebe as dependências de persistência, codificação de senha, ator autenticado e vínculos por estudo.
      *
      * @param userRepository repositório de usuários
      * @param passwordEncoder codificador compartilhado de senhas
      * @param currentActor ator autenticado na requisição atual
+     * @param membershipSyncService consulta de vínculos e participações ativas (RF31)
      */
-    public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder, CurrentActor currentActor) {
+    public UserService(UserRepository userRepository,
+                       PasswordEncoder passwordEncoder,
+                       CurrentActor currentActor,
+                       StudyMembershipSyncService membershipSyncService) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.currentActor = currentActor;
+        this.membershipSyncService = membershipSyncService;
     }
 
     /**
@@ -186,6 +194,13 @@ public class UserService {
         if (role != user.getRole()) {
             rejectSelfAccountChange(user.getId(), "O administrador não pode alterar o perfil da própria conta.");
             ensureNotLastActiveAdministrator(user);
+            if ((role == UserRole.ADMINISTRATOR || role == UserRole.COORDINATOR)
+                    && membershipSyncService.existsByUserIdAndRole(user.getId(), StudyRole.PARTICIPANT)) {
+                throw new UserConflictException(
+                        UserConflictException.USER_HAS_PARTICIPANT_MEMBERSHIP,
+                        "A conta possui vínculo de participante em um estudo e não pode receber perfil "
+                                + "administrativo ou de coordenação.");
+            }
         }
         String normalizedEmail = normalizeEmail(email);
         if (!user.getEmail().equalsIgnoreCase(normalizedEmail)) {
@@ -223,6 +238,12 @@ public class UserService {
         User user = getStaffUser(id);
         rejectSelfAccountChange(user.getId(), "O administrador não pode desativar a própria conta.");
         ensureNotLastActiveAdministrator(user);
+        if (membershipSyncService.hasActiveParticipation(user.getId())) {
+            throw new UserConflictException(
+                    UserConflictException.PATIENT_HAS_ACTIVE_PARTICIPATION,
+                    "A conta possui participação ativa em ao menos um estudo. "
+                            + "Registre a retirada via RF16 antes de desativar a conta.");
+        }
         user.deactivate();
         userRepository.flush();
         return user;
@@ -239,6 +260,11 @@ public class UserService {
         User user = getStaffUser(id);
         rejectSelfAccountChange(user.getId(), "O administrador não pode excluir a própria conta.");
         ensureNotLastActiveAdministrator(user);
+        if (membershipSyncService.existsByUserId(user.getId())) {
+            throw new UserConflictException(
+                    UserConflictException.USER_HAS_STUDY_MEMBERSHIP,
+                    "A conta possui vínculos com estudos e não pode ser excluída.");
+        }
         userRepository.delete(user);
         userRepository.flush();
     }

@@ -23,6 +23,8 @@ import clinicalstudypb.candidates.infrastructure.CandidateRepository;
 import clinicalstudypb.consent.domain.ConsentDecision;
 import clinicalstudypb.consent.domain.SimulatedConsent;
 import clinicalstudypb.consent.infrastructure.SimulatedConsentRepository;
+import clinicalstudypb.memberships.application.StudyMembershipSyncService;
+import clinicalstudypb.memberships.domain.StudyRole;
 import clinicalstudypb.participants.infrastructure.ParticipantRepository;
 import clinicalstudypb.shared.CurrentActor;
 import clinicalstudypb.studies.application.StudyService;
@@ -55,13 +57,14 @@ class CandidateServiceTest {
     @Mock private SimulatedConsentRepository consentRepository;
     @Mock private ParticipantRepository participantRepository;
     @Mock private CurrentActor currentActor;
+    @Mock private StudyMembershipSyncService membershipSyncService;
 
     private CandidateService service;
 
     @BeforeEach
     void setUp() {
         service = new CandidateService(candidateRepository, studyService, userService,
-                invitationService, consentRepository, participantRepository, currentActor);
+                invitationService, consentRepository, participantRepository, currentActor, membershipSyncService);
     }
 
     @Test
@@ -116,10 +119,45 @@ class CandidateServiceTest {
     @Test
     void staffEmailIsRejectedWithoutCandidate() {
         when(studyService.lockForCandidateRegistration(3L)).thenReturn(study(StudyStatus.RECRUITMENT));
-        when(userService.findLockedByEmail(EMAIL)).thenReturn(Optional.of(user(UserRole.RESEARCHER, true)));
+        when(userService.findLockedByEmail(EMAIL)).thenReturn(Optional.of(user(UserRole.COORDINATOR, true)));
 
-        assertThrows(CandidateConflictException.class, () -> service.create(3L, "Ana", 42, EMAIL, PHONE));
+        CandidateConflictException coordConflict = assertThrows(CandidateConflictException.class,
+                () -> service.create(3L, "Ana", 42, EMAIL, PHONE));
+        assertEquals("EMAIL_BELONGS_TO_STAFF", coordConflict.getCode());
+
+        when(userService.findLockedByEmail(EMAIL)).thenReturn(Optional.of(user(UserRole.ADMINISTRATOR, true)));
+        CandidateConflictException adminConflict = assertThrows(CandidateConflictException.class,
+                () -> service.create(3L, "Ana", 42, EMAIL, PHONE));
+        assertEquals("EMAIL_BELONGS_TO_STAFF", adminConflict.getCode());
+
         verify(candidateRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void researcherInSameStudyIsRejectedWhileActiveResearcherFromAnotherStudyIsLinked() {
+        when(studyService.lockForCandidateRegistration(3L)).thenReturn(study(StudyStatus.RECRUITMENT));
+        User researcher = user(UserRole.RESEARCHER, true);
+        when(userService.findLockedByEmail(EMAIL)).thenReturn(Optional.of(researcher));
+        when(membershipSyncService.existsByUserIdAndStudyIdAndRole(7L, 3L, StudyRole.RESEARCHER)).thenReturn(true);
+
+        CandidateConflictException sameStudy = assertThrows(CandidateConflictException.class,
+                () -> service.create(3L, "Paula", 38, EMAIL, PHONE));
+        assertEquals("USER_ALREADY_RESEARCHER_IN_STUDY", sameStudy.getCode());
+
+        when(membershipSyncService.existsByUserIdAndStudyIdAndRole(7L, 3L, StudyRole.RESEARCHER)).thenReturn(false);
+        when(candidateRepository.saveAndFlush(any(Candidate.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(currentActor.userId()).thenReturn(99L);
+
+        CandidateService.Registration linked = service.create(3L, "Paula", 38, EMAIL, PHONE);
+        assertEquals(7L, linked.candidate().getUserId());
+        assertNull(linked.issued());
+        verify(membershipSyncService).ensureParticipantMembership(3L, 7L, 99L);
+
+        researcher.deactivate();
+        CandidateConflictException disabledResearcher = assertThrows(CandidateConflictException.class,
+                () -> service.create(3L, "Paula", 38, EMAIL, PHONE));
+        assertEquals("PARTICIPANT_ACCOUNT_DEACTIVATED", disabledResearcher.getCode());
     }
 
     @Test
@@ -216,6 +254,7 @@ class CandidateServiceTest {
         assertEquals("x".repeat(500), cancelled.getCancellationReason());
         assertEquals(99L, cancelled.getCancelledByUserId());
         assertNotNull(cancelled.getCancelledAt());
+        verify(membershipSyncService).removeParticipantMembership(3L, 7L);
         verify(invitationService).invalidate(7L);
     }
 

@@ -1,5 +1,8 @@
 package clinicalstudypb.studies.application;
 
+import clinicalstudypb.memberships.application.StudyMembershipSyncService;
+import clinicalstudypb.memberships.domain.StudyMembershipConflictException;
+import clinicalstudypb.memberships.domain.StudyRole;
 import clinicalstudypb.participants.application.ParticipantLookup;
 import clinicalstudypb.shared.ResourceNotFoundException;
 import clinicalstudypb.shared.CurrentActor;
@@ -44,6 +47,7 @@ public class StudyService {
     private final ObjectProvider<StudySchedulingLifecycle> schedulingLifecycleProvider;
     private final ObjectProvider<StudyWithdrawalRequestLifecycle> withdrawalRequestLifecycleProvider;
     private final ParticipantLookup participantLookup;
+    private final StudyMembershipSyncService membershipSyncService;
 
     /**
      * Recebe as dependências de persistência e consulta de usuários.
@@ -57,13 +61,15 @@ public class StudyService {
      * @param participantLookup contagem pública de inclusões para proteger o limite
      * @param schedulingLifecycleProvider integração com visitas agendadas
      * @param withdrawalRequestLifecycleProvider integração com solicitações de retirada voluntária
+     * @param membershipSyncService sincronização atômica de vínculos por estudo (RF31)
      */
     public StudyService(StudyRepository studyRepository, UserService userService,
                         StudyStatusHistoryRepository historyRepository, CurrentActor currentActor,
                         JdbcTemplate jdbc, ObjectProvider<StudyReadiness> readinessProvider,
                         ParticipantLookup participantLookup,
                         ObjectProvider<StudySchedulingLifecycle> schedulingLifecycleProvider,
-                        ObjectProvider<StudyWithdrawalRequestLifecycle> withdrawalRequestLifecycleProvider) {
+                        ObjectProvider<StudyWithdrawalRequestLifecycle> withdrawalRequestLifecycleProvider,
+                        StudyMembershipSyncService membershipSyncService) {
         this.studyRepository = studyRepository;
         this.userService = userService;
         this.historyRepository = historyRepository;
@@ -73,6 +79,7 @@ public class StudyService {
         this.participantLookup = participantLookup;
         this.schedulingLifecycleProvider = schedulingLifecycleProvider;
         this.withdrawalRequestLifecycleProvider = withdrawalRequestLifecycleProvider;
+        this.membershipSyncService = membershipSyncService;
     }
 
     /**
@@ -127,10 +134,15 @@ public class StudyService {
     @Transactional
     public Study createStudy(String title, String objective, Long responsibleUserId,
                              LocalDate startDate, LocalDate endDate, Integer participantLimit) {
-        validateStudy(title, objective, responsibleUserId, startDate, endDate, participantLimit);
+        validateStudyForCreate(title, objective, responsibleUserId, startDate, endDate, participantLimit);
         Study study = new Study(title.strip(), objective.strip(), responsibleUserId,
                 startDate, endDate, participantLimit);
-        return studyRepository.save(study);
+        Study saved = studyRepository.save(study);
+        if (saved.getId() != null) {
+            membershipSyncService.ensureResearcherMembership(
+                    saved.getId(), responsibleUserId, currentActor.userId());
+        }
+        return saved;
     }
 
     /**
@@ -155,7 +167,7 @@ public class StudyService {
         Study study = getStudyForUpdate(id);
         requireResponsible(study);
         requireEditable(study);
-        validateStudy(title, objective, responsibleUserId, startDate, endDate, participantLimit);
+        validateStudyForUpdate(id, title, objective, responsibleUserId, startDate, endDate, participantLimit);
         Integer visitsOutsidePeriod = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM planned_visits WHERE study_id = ? "
                         + "AND (planned_date < ? OR planned_date > ?)",
@@ -168,6 +180,7 @@ public class StudyService {
         }
         study.updateDetails(title.strip(), objective.strip(), responsibleUserId,
                 startDate, endDate, participantLimit);
+        membershipSyncService.ensureResearcherMembership(id, responsibleUserId, currentActor.userId());
         return study;
     }
 
@@ -381,8 +394,41 @@ public class StudyService {
                 .orElseThrow(() -> new ResourceNotFoundException("Estudo não encontrado: " + id));
     }
 
-    private void validateStudy(String title, String objective, Long responsibleUserId,
-                               LocalDate startDate, LocalDate endDate, Integer participantLimit) {
+    private void validateStudyForCreate(String title, String objective, Long responsibleUserId,
+                                        LocalDate startDate, LocalDate endDate, Integer participantLimit) {
+        validateBasicStudyFields(title, objective, responsibleUserId, startDate, endDate, participantLimit);
+        User responsible = userService.getUser(responsibleUserId);
+        if (responsible.getRole() != UserRole.RESEARCHER) {
+            throw new InvalidStudyException("O responsável pelo estudo deve ser um pesquisador.");
+        }
+        if (!responsible.isActive() || responsible.isActivationPending() || responsible.isArchived()) {
+            throw new InvalidStudyException("O pesquisador responsável pelo estudo deve estar ativo.");
+        }
+    }
+
+    private void validateStudyForUpdate(Long studyId, String title, String objective, Long responsibleUserId,
+                                        LocalDate startDate, LocalDate endDate, Integer participantLimit) {
+        validateBasicStudyFields(title, objective, responsibleUserId, startDate, endDate, participantLimit);
+        User responsible = userService.getUser(responsibleUserId);
+        if (membershipSyncService.existsByUserIdAndStudyIdAndRole(
+                responsibleUserId, studyId, StudyRole.PARTICIPANT)) {
+            throw new StudyMembershipConflictException(
+                    StudyMembershipConflictException.USER_ALREADY_PARTICIPANT_IN_STUDY,
+                    "A conta indicada já possui vínculo de participante neste estudo.");
+        }
+        boolean eligibleResearcher = responsible.getRole() == UserRole.RESEARCHER
+                || membershipSyncService.existsByUserIdAndStudyIdAndRole(
+                        responsibleUserId, studyId, StudyRole.RESEARCHER);
+        if (!eligibleResearcher) {
+            throw new InvalidStudyException("O responsável pelo estudo deve ser um pesquisador.");
+        }
+        if (!responsible.isActive() || responsible.isActivationPending() || responsible.isArchived()) {
+            throw new InvalidStudyException("O pesquisador responsável pelo estudo deve estar ativo.");
+        }
+    }
+
+    private void validateBasicStudyFields(String title, String objective, Long responsibleUserId,
+                                          LocalDate startDate, LocalDate endDate, Integer participantLimit) {
         if (title == null || title.isBlank() || title.strip().length() > 200) {
             throw new InvalidStudyException("O título deve ter entre 1 e 200 caracteres.");
         }
@@ -400,13 +446,6 @@ public class StudyService {
         }
         if (responsibleUserId == null || responsibleUserId <= 0) {
             throw new InvalidStudyException("Informe um usuário responsável válido.");
-        }
-        User responsible = userService.getUser(responsibleUserId);
-        if (responsible.getRole() != UserRole.RESEARCHER) {
-            throw new InvalidStudyException("O responsável pelo estudo deve ser um pesquisador.");
-        }
-        if (!responsible.isActive()) {
-            throw new InvalidStudyException("O pesquisador responsável pelo estudo deve estar ativo.");
         }
     }
 }
