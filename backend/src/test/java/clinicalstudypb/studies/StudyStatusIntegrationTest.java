@@ -282,7 +282,8 @@ class StudyStatusIntegrationTest extends IntegrationTestSupport {
         advanceWithReason("CANCELLED", "PLANNING", "Teste", tokenFor(email))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
-        assertStoredStatus("PLANNING");
+        assertEquals("PLANNING", jdbcTemplate.queryForObject(
+                "SELECT status FROM studies WHERE id = ?", String.class, studyId));
         assertHistoryCount(0);
     }
 

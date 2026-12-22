@@ -519,8 +519,8 @@ class ContextualAuthorizationIntegrationTest extends IntegrationTestSupport {
 
     private void markCandidateEligible(
             long studyId, long candidateId, long inclusionCriterionId, long exclusionCriterionId) throws Exception {
-        String body = "{\"answers\":[{\"criterionId\":" + inclusionCriterionId + ",\"met\":true},"
-                + "{\"criterionId\":" + exclusionCriterionId + ",\"met\":false}]}";
+        String body = "{\"answers\":[{\"criterionId\":" + inclusionCriterionId + ",\"matches\":true},"
+                + "{\"criterionId\":" + exclusionCriterionId + ",\"matches\":false}]}";
         mockMvc.perform(put("/api/studies/{studyId}/candidates/{candidateId}/eligibility", studyId, candidateId)
                         .header(HttpHeaders.AUTHORIZATION, bearer(coordinatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
