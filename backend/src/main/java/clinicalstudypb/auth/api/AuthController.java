@@ -1,6 +1,7 @@
 package clinicalstudypb.auth.api;
 
 import clinicalstudypb.auth.application.ActivationService;
+import clinicalstudypb.auth.application.AuthContextService;
 import clinicalstudypb.auth.application.AuthService;
 import clinicalstudypb.auth.application.PasswordChangeService;
 import clinicalstudypb.users.api.UserResponse;
@@ -29,6 +30,7 @@ public class AuthController {
     private final AuthService authService;
     private final ActivationService activationService;
     private final PasswordChangeService passwordChangeService;
+    private final AuthContextService authContextService;
 
     /**
      * Cria o controller com os casos de uso de autenticação.
@@ -36,15 +38,18 @@ public class AuthController {
      * @param authService serviço de autenticação
      * @param activationService serviço de ativação de conta de participante
      * @param passwordChangeService serviço de definição inicial e alteração de senha
+     * @param authContextService resolução dos indicadores e vínculos contextuais (RF31)
      */
     public AuthController(
             AuthService authService,
             ActivationService activationService,
-            PasswordChangeService passwordChangeService
+            PasswordChangeService passwordChangeService,
+            AuthContextService authContextService
     ) {
         this.authService = authService;
         this.activationService = activationService;
         this.passwordChangeService = passwordChangeService;
+        this.authContextService = authContextService;
     }
 
     /**
@@ -99,10 +104,17 @@ public class AuthController {
     }
 
     private LoginResponse toLoginResponse(AuthService.AuthenticatedUser authenticated) {
+        AuthContextService.AuthContextSnapshot context =
+                authContextService.resolveForUser(authenticated.user());
         return new LoginResponse(
                 authenticated.token().value(),
                 "Bearer",
                 authenticated.token().expiresIn(),
-                UserResponse.from(authenticated.user()));
+                UserResponse.from(context.user()),
+                context.hasResearcherAccess(),
+                context.hasParticipantAccess(),
+                context.memberships().stream()
+                        .map(StudyMembershipSummaryResponse::from)
+                        .toList());
     }
 }
