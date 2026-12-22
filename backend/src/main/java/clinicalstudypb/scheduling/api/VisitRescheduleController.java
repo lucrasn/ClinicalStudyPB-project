@@ -60,7 +60,7 @@ public class VisitRescheduleController {
      * @return solicitações ordenadas com {@code PENDING} primeiro em FIFO
      */
     @GetMapping
-    @PreAuthorize("hasAnyRole('RESEARCHER', 'COORDINATOR')")
+    @PreAuthorize("@studyAccess.canReadStudy(#studyId)")
     @Operation(summary = "Lista as solicitações de reagendamento do estudo (RF19, T28.2)",
             description = "RESEARCHER ou COORDINATOR. Ordenação: PENDING primeiro (FIFO) e demais por "
                     + "createdAt decrescente, com desempate por id.",
