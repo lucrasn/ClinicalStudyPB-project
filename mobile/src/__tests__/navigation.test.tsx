@@ -184,6 +184,71 @@ async function fillActivation(
 }
 
 describe('RF02/RF03 — navegação autenticada do participante', () => {
+  it('RF31: restaura a conta mista após o login com a credencial da conta', async () => {
+    api.loginWithPassword.mockResolvedValue({
+      ...loginResponse('RESEARCHER'),
+      hasParticipantAccess: true,
+    });
+    studiesApi.listMyStudies.mockResolvedValue([]);
+    visitsApi.getMyVisits.mockResolvedValue({ upcoming: [], history: [] });
+    const app = await renderApp('/');
+    await screen.findByText('Login');
+
+    await fillLogin();
+
+    expect(await screen.findByText(/Olá, Raffael!/)).toBeTruthy();
+    expect(api.loginWithPassword).toHaveBeenCalledWith({
+      email: 'raffael@exemplo.test',
+      password: 'Senha12345',
+    });
+    expect(storedValue).not.toBeNull();
+    await app.unmount();
+
+    await renderApp('/');
+    await fireEvent.press(await screen.findByText('Ver estudos'));
+
+    expect(await screen.findByText('Meus estudos')).toBeTruthy();
+    expect(studiesApi.listMyStudies).toHaveBeenCalledWith(
+      'novo.token.assinatura',
+      expect.any(AbortSignal),
+    );
+    await act(async () => {
+      router.push('/visits');
+    });
+    expect(await screen.findByText('Visitas')).toBeTruthy();
+    expect(visitsApi.getMyVisits).toHaveBeenCalledWith(
+      'novo.token.assinatura',
+      expect.any(AbortSignal),
+    );
+    expect(api.loginWithPassword).toHaveBeenCalledTimes(1);
+  });
+
+  it('RF31: exige nova senha antes das telas privadas da conta mista', async () => {
+    api.loginWithPassword.mockResolvedValue({
+      ...loginResponse('RESEARCHER', true),
+      hasParticipantAccess: true,
+    });
+    api.changeAccountPassword.mockResolvedValue({
+      ...loginResponse('RESEARCHER'),
+      hasParticipantAccess: true,
+    });
+    await renderApp('/');
+    await screen.findByText('Login');
+    await fillLogin();
+
+    expect(await screen.findByText('Defina sua nova senha')).toBeTruthy();
+    await act(async () => {
+      router.push('/studies');
+    });
+    await waitFor(() => expect(screen).toHavePathname('/change-password'));
+    expect(studiesApi.listMyStudies).not.toHaveBeenCalled();
+
+    await fireEvent.changeText(screen.getByLabelText('Nova senha'), 'NovaSenha1');
+    await fireEvent.changeText(screen.getByLabelText('Confirmar nova senha'), 'NovaSenha1');
+    await fireEvent.press(screen.getByText('Definir senha'));
+    expect(await screen.findByText(/Olá, Raffael!/)).toBeTruthy();
+  });
+
   it('RF03: abre o login e bloqueia rotas privadas sem sessão', async () => {
     await renderApp('/');
 

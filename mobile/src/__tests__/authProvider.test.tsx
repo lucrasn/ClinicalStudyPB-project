@@ -155,21 +155,27 @@ describe('RF02/RF03 — AuthProvider', () => {
     expect(storage.clear).toHaveBeenCalledTimes(1);
   });
 
-  it('recusa uma sessão persistida de outro perfil e a remove', async () => {
-    const stored = createSession({}, { role: 'RESEARCHER' });
-    const storage = createStorage({ status: 'restored', session: stored });
+  it.each([
+    { role: 'RESEARCHER', hasParticipantAccess: undefined },
+    { role: 'PARTICIPANT', hasParticipantAccess: false },
+  ] satisfies Array<{ role: UserRole; hasParticipantAccess?: boolean }>)(
+    'recusa e remove sessão persistida de $role com permissão $hasParticipantAccess',
+    async ({ role, hasParticipantAccess }) => {
+      const stored = createSession({ hasParticipantAccess }, { role });
+      const storage = createStorage({ status: 'restored', session: stored });
 
-    const { result } = await renderAuth(storage);
+      const { result } = await renderAuth(storage);
 
-    await waitFor(() => expect(result.current.status).toBe('anonymous'));
+      await waitFor(() => expect(result.current.status).toBe('anonymous'));
 
-    expect(result.current.session).toBeNull();
-    expect(result.current.notice).toEqual({
-      tone: 'error',
-      message: AUTH_MESSAGES.forbidden,
-    });
-    expect(storage.clear).toHaveBeenCalledTimes(1);
-  });
+      expect(result.current.session).toBeNull();
+      expect(result.current.notice).toEqual({
+        tone: 'error',
+        message: AUTH_MESSAGES.forbidden,
+      });
+      expect(storage.clear).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('não libera outro perfil nem quando a limpeza do registro falha', async () => {
     const stored = createSession({}, { role: 'RESEARCHER' });
@@ -326,31 +332,42 @@ describe('RF02/RF03 — AuthProvider', () => {
     expect(storage.save).not.toHaveBeenCalled();
   });
 
-  it('não mantém sessão de um perfil que não é participante', async () => {
-    api.loginWithPassword.mockResolvedValue(loginResponse('COORDINATOR'));
-    const storage = createStorage();
-    const { result } = await renderAuth(storage);
+  it.each([
+    { role: 'COORDINATOR', hasParticipantAccess: undefined },
+    { role: 'RESEARCHER', hasParticipantAccess: undefined },
+    { role: 'RESEARCHER', hasParticipantAccess: false },
+    { role: 'PARTICIPANT', hasParticipantAccess: false },
+  ] satisfies Array<{ role: UserRole; hasParticipantAccess?: boolean }>)(
+    'recusa login de $role com permissão $hasParticipantAccess',
+    async ({ role, hasParticipantAccess }) => {
+      api.loginWithPassword.mockResolvedValue({
+        ...loginResponse(role),
+        hasParticipantAccess,
+      });
+      const storage = createStorage();
+      const { result } = await renderAuth(storage);
 
-    await waitFor(() => expect(result.current.status).toBe('anonymous'));
+      await waitFor(() => expect(result.current.status).toBe('anonymous'));
 
-    let caught: unknown = null;
-    await act(async () => {
-      try {
-        await result.current.signIn({
-          email: 'coordenador@exemplo.test',
-          password: 'Senha12345',
-        });
-      } catch (error) {
-        caught = error;
-      }
-    });
+      let caught: unknown = null;
+      await act(async () => {
+        try {
+          await result.current.signIn({
+            email: 'coordenador@exemplo.test',
+            password: 'Senha12345',
+          });
+        } catch (error) {
+          caught = error;
+        }
+      });
 
-    expect(caught).toBeInstanceOf(AuthFlowError);
-    expect((caught as AuthFlowError).code).toBe('ROLE_NOT_ALLOWED');
-    expect(result.current.status).toBe('anonymous');
-    expect(result.current.session).toBeNull();
-    expect(storage.save).not.toHaveBeenCalled();
-  });
+      expect(caught).toBeInstanceOf(AuthFlowError);
+      expect((caught as AuthFlowError).code).toBe('ROLE_NOT_ALLOWED');
+      expect(result.current.status).toBe('anonymous');
+      expect(result.current.session).toBeNull();
+      expect(storage.save).not.toHaveBeenCalled();
+    },
+  );
 
   it('mantém o novo acesso em memória quando a persistência falha', async () => {
     api.loginWithPassword.mockResolvedValue(loginResponse());
