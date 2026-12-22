@@ -278,11 +278,14 @@ class StudyReportIntegrationTest extends IntegrationTestSupport {
                     .andExpect(status().isNotFound());
 
             mockMvc.perform(get(endpoint, studyId)
-                            .header(HttpHeaders.AUTHORIZATION, bearer(otherResearcherToken)))
+                            .header(HttpHeaders.AUTHORIZATION, bearer(researcherToken)))
                     .andExpect(status().isOk());
             mockMvc.perform(get(endpoint, studyId)
                             .header(HttpHeaders.AUTHORIZATION, bearer(coordinatorToken)))
                     .andExpect(status().isOk());
+            mockMvc.perform(get(endpoint, studyId)
+                            .header(HttpHeaders.AUTHORIZATION, bearer(otherResearcherToken)))
+                    .andExpect(status().isForbidden());
             mockMvc.perform(get(endpoint, studyId)
                             .header(HttpHeaders.AUTHORIZATION, bearer(adminToken)))
                     .andExpect(status().isForbidden());

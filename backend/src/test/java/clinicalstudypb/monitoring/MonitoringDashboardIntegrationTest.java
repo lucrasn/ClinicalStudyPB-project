@@ -241,7 +241,11 @@ class MonitoringDashboardIntegrationTest extends IntegrationTestSupport {
         getDashboard(researcherToken, String.valueOf(studyId + 100000L))
                 .andExpect(status().isNotFound());
 
-        getDashboard(otherResearcherToken).andExpect(status().isOk());
+        getDashboard(otherResearcherToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary.studies.total").value(0))
+                .andExpect(jsonPath("$.studies", empty()));
+        getDashboard(otherResearcherToken, studyId.toString()).andExpect(status().isForbidden());
         getDashboard(coordinatorToken).andExpect(status().isOk());
         getDashboard(adminToken).andExpect(status().isForbidden());
         getDashboard(adminToken, studyId.toString()).andExpect(status().isForbidden());

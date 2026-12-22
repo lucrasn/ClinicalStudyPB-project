@@ -263,10 +263,10 @@ class ParticipantHistoryIntegrationTest extends IntegrationTestSupport {
 
     @Test
     void researcherAndCoordinatorReadWhileOtherProfilesAreRefused() throws Exception {
-        for (String token : new String[] {researcherToken, otherResearcherToken, coordinatorToken}) {
+        for (String token : new String[] {researcherToken, coordinatorToken}) {
             history(studyA, ana, token).andExpect(status().isOk());
         }
-        for (String token : new String[] {adminToken, participantToken}) {
+        for (String token : new String[] {otherResearcherToken, adminToken, participantToken}) {
             history(studyA, ana, token).andExpect(status().isForbidden());
         }
         mockMvc.perform(get(HISTORY, studyA, ana)).andExpect(status().isUnauthorized());
