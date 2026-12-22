@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import clinicalstudypb.memberships.application.StudyAccessService;
 import clinicalstudypb.memberships.application.StudyMembershipSyncService;
 import clinicalstudypb.memberships.domain.StudyMembershipConflictException;
 import clinicalstudypb.memberships.domain.StudyRole;
@@ -98,13 +99,16 @@ class StudyServiceTest {
     @Mock
     private StudyMembershipSyncService membershipSyncService;
 
+    @Mock
+    private StudyAccessService studyAccessService;
+
     private StudyService studyService;
 
     @BeforeEach
     void setUp() {
         studyService = new StudyService(studyRepository, userService, historyRepository,
                 currentActor, jdbc, readinessProvider, participantLookup, schedulingLifecycleProvider,
-                withdrawalRequestLifecycleProvider, membershipSyncService);
+                withdrawalRequestLifecycleProvider, membershipSyncService, studyAccessService);
         org.mockito.Mockito.lenient().when(currentActor.userId()).thenReturn(7L);
     }
 
@@ -477,11 +481,20 @@ class StudyServiceTest {
     @Test
     void listAndGetStudiesReturnRepositoryResults() {
         Study study = study("Estudo", 10);
+        when(studyAccessService.isCoordinator()).thenReturn(true);
         when(studyRepository.findAll()).thenReturn(List.of(study));
         when(studyRepository.findById(3L)).thenReturn(Optional.of(study));
 
         assertEquals(List.of(study), studyService.listStudies());
         assertSame(study, studyService.getStudy(3L));
+
+        when(studyAccessService.isCoordinator()).thenReturn(false);
+        when(studyAccessService.researcherStudyIds()).thenReturn(List.of(3L));
+        when(studyRepository.findByIdInOrderByIdAsc(List.of(3L))).thenReturn(List.of(study));
+        assertEquals(List.of(study), studyService.listStudies());
+
+        when(studyAccessService.researcherStudyIds()).thenReturn(List.of());
+        assertEquals(List.of(), studyService.listStudies());
     }
 
     @Test

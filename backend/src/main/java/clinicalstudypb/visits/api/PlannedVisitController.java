@@ -50,7 +50,7 @@ public class PlannedVisitController {
      * @return visitas previstas
      */
     @GetMapping
-    @PreAuthorize("hasAnyRole('RESEARCHER', 'COORDINATOR')")
+    @PreAuthorize("@studyAccess.canReadStudy(#studyId)")
     public List<PlannedVisitResponse> list(@PathVariable Long studyId) {
         return service.list(studyId);
     }
@@ -63,7 +63,7 @@ public class PlannedVisitController {
      * @return visita encontrada
      */
     @GetMapping("/{visitId}")
-    @PreAuthorize("hasAnyRole('RESEARCHER', 'COORDINATOR')")
+    @PreAuthorize("@studyAccess.canReadStudy(#studyId)")
     public PlannedVisitResponse get(@PathVariable Long studyId, @PathVariable Long visitId) {
         return service.get(studyId, visitId);
     }
@@ -77,7 +77,7 @@ public class PlannedVisitController {
      * @return visita criada e localização
      */
     @PostMapping
-    @PreAuthorize("hasRole('RESEARCHER')")
+    @PreAuthorize("@studyAccess.hasResearcherAccess()")
     public ResponseEntity<PlannedVisitResponse> create(
             @PathVariable Long studyId, @Valid @RequestBody PlannedVisitRequest request,
             @RequestHeader("If-Match") String expectedVersion) {
@@ -96,7 +96,7 @@ public class PlannedVisitController {
      * @return visita atualizada
      */
     @PutMapping("/{visitId}")
-    @PreAuthorize("hasRole('RESEARCHER')")
+    @PreAuthorize("@studyAccess.hasResearcherAccess()")
     public PlannedVisitResponse update(@PathVariable Long studyId, @PathVariable Long visitId,
                                        @Valid @RequestBody PlannedVisitRequest request,
                                        @RequestHeader("If-Match") String expectedVersion) {
@@ -112,7 +112,7 @@ public class PlannedVisitController {
      * @return resposta sem conteúdo
      */
     @DeleteMapping("/{visitId}")
-    @PreAuthorize("hasRole('RESEARCHER')")
+    @PreAuthorize("@studyAccess.hasResearcherAccess()")
     public ResponseEntity<Void> delete(@PathVariable Long studyId, @PathVariable Long visitId,
                                        @RequestHeader("If-Match") String expectedVersion) {
         service.delete(studyId, visitId, parseVersion(expectedVersion));
@@ -128,7 +128,7 @@ public class PlannedVisitController {
      * @return visitas reordenadas
      */
     @PutMapping("/order")
-    @PreAuthorize("hasRole('RESEARCHER')")
+    @PreAuthorize("@studyAccess.hasResearcherAccess()")
     public List<PlannedVisitResponse> reorder(@PathVariable Long studyId,
                                               @Valid @RequestBody PlannedVisitOrderRequest request,
                                               @RequestHeader("If-Match") String expectedVersion) {
@@ -145,7 +145,7 @@ public class PlannedVisitController {
      * @return resposta sem conteúdo
      */
     @DeleteMapping("/{visitId}/activities/{activityId}")
-    @PreAuthorize("hasRole('RESEARCHER')")
+    @PreAuthorize("@studyAccess.hasResearcherAccess()")
     public ResponseEntity<Void> deleteActivity(@PathVariable Long studyId,
                                                @PathVariable Long visitId,
                                                @PathVariable Long activityId,
