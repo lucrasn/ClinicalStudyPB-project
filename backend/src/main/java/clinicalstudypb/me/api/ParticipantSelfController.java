@@ -33,7 +33,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/me")
 @Tag(name = "Dados do participante", description = "Estudos e visitas do participante autenticado (app)")
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasRole('PARTICIPANT')")
+@PreAuthorize("@studyAccess.hasParticipantAccess()")
 public class ParticipantSelfController {
 
     private final ParticipantSelfService participantSelfService;

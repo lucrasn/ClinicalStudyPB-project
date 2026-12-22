@@ -56,9 +56,9 @@ public class CandidateController {
      * @return candidatos vinculados ao estudo
      */
     @GetMapping
-    @PreAuthorize("hasRole('COORDINATOR') or (hasRole('RESEARCHER') and @studyService.isResponsible(#studyId))")
+    @PreAuthorize("@studyAccess.canReadStudy(#studyId)")
     @Operation(summary = "Lista candidatos vinculados ao estudo",
-            description = "COORDINATOR ou RESEARCHER responsável pelo estudo.",
+            description = "COORDINATOR ou conta com vínculo RESEARCHER no estudo.",
             security = @SecurityRequirement(name = "bearerAuth"),
             responses = {
                 @ApiResponse(responseCode = "200", description = "Candidatos do estudo"),
@@ -111,9 +111,9 @@ public class CandidateController {
      * @return candidato encontrado
      */
     @GetMapping("/{candidateId}")
-    @PreAuthorize("hasRole('COORDINATOR') or (hasRole('RESEARCHER') and @studyService.isResponsible(#studyId))")
+    @PreAuthorize("@studyAccess.canReadStudy(#studyId)")
     @Operation(summary = "Consulta um candidato do estudo",
-            description = "COORDINATOR ou RESEARCHER responsável pelo estudo.",
+            description = "COORDINATOR ou conta com vínculo RESEARCHER no estudo.",
             security = @SecurityRequirement(name = "bearerAuth"),
             responses = {
                 @ApiResponse(responseCode = "200", description = "Candidato encontrado",
