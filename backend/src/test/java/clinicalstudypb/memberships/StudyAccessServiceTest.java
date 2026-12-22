@@ -75,12 +75,12 @@ class StudyAccessServiceTest {
 
         when(currentActor.role()).thenReturn(UserRole.PARTICIPANT);
         when(currentActor.userId()).thenReturn(9L);
-        when(queryRepository.hasResearcherMembership(9L)).thenReturn(false);
+        when(membershipRepository.existsByUserIdAndRole(9L, StudyRole.RESEARCHER)).thenReturn(false);
         assertFalse(access.hasResearcherAccess());
         assertTrue(access.hasParticipantAccess());
         assertFalse(access.canAccessResearchEndpoints());
 
-        when(queryRepository.hasResearcherMembership(9L)).thenReturn(true);
+        when(membershipRepository.existsByUserIdAndRole(9L, StudyRole.RESEARCHER)).thenReturn(true);
         assertTrue(access.hasResearcherAccess());
         assertTrue(access.canAccessResearchEndpoints());
     }
@@ -97,7 +97,7 @@ class StudyAccessServiceTest {
 
         when(currentActor.role()).thenReturn(UserRole.PARTICIPANT);
         when(currentActor.userId()).thenReturn(8L);
-        when(queryRepository.hasResearcherMembership(8L)).thenReturn(false);
+        when(membershipRepository.existsByUserIdAndRole(8L, StudyRole.RESEARCHER)).thenReturn(false);
         assertFalse(access.canReadStudy(999L));
         assertThrows(AccessDeniedException.class, () -> access.requireCanReadStudy(999L));
 
@@ -133,7 +133,7 @@ class StudyAccessServiceTest {
 
         when(currentActor.role()).thenReturn(UserRole.PARTICIPANT);
         when(currentActor.userId()).thenReturn(9L);
-        when(queryRepository.hasResearcherMembership(9L)).thenReturn(true);
+        when(membershipRepository.existsByUserIdAndRole(9L, StudyRole.RESEARCHER)).thenReturn(true);
         when(queryRepository.studyExists(10L)).thenReturn(true);
         when(queryRepository.isResearcherInStudy(9L, 10L)).thenReturn(true);
         when(queryRepository.isResponsibleResearcherInStudy(9L, 10L)).thenReturn(true);

@@ -56,7 +56,7 @@ public class StudyAccessService {
             return false;
         }
         return role == UserRole.RESEARCHER
-                || queryRepository.hasResearcherMembership(currentActor.userId());
+                || membershipRepository.existsByUserIdAndRole(currentActor.userId(), StudyRole.RESEARCHER);
     }
 
     /**

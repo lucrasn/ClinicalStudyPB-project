@@ -129,34 +129,21 @@ public class StudyMembershipQueryRepository {
     }
 
     /**
-     * Indica se a conta possui vínculo {@code RESEARCHER} ou responsabilidade em algum estudo.
-     *
-     * @param userId identificador da conta
-     * @return {@code true} quando há ao menos um vínculo de pesquisador
-     */
-    public boolean hasResearcherMembership(Long userId) {
-        Boolean exists = jdbc.queryForObject("""
-                SELECT EXISTS (
-                    SELECT 1 FROM study_memberships WHERE user_id = ? AND role = 'RESEARCHER'
-                    UNION ALL
-                    SELECT 1 FROM studies WHERE responsible_user_id = ?
-                )""", Boolean.class, userId, userId);
-        return Boolean.TRUE.equals(exists);
-    }
-
-    /**
      * Verifica se a conta atua como pesquisadora (responsável ou co-pesquisadora) no estudo informado.
      *
      * @param userId identificador da conta
      * @param studyId identificador do estudo
-     * @return {@code true} quando há vínculo {@code RESEARCHER} ou responsabilidade no estudo
+     * @return {@code true} quando há vínculo {@code RESEARCHER} ou responsabilidade de conta {@code RESEARCHER}
      */
     public boolean isResearcherInStudy(Long userId, Long studyId) {
         Boolean exists = jdbc.queryForObject("""
                 SELECT EXISTS (
-                    SELECT 1 FROM studies WHERE id = ? AND responsible_user_id = ?
+                    SELECT 1 FROM study_memberships
+                    WHERE study_id = ? AND user_id = ? AND role = 'RESEARCHER'
                     UNION ALL
-                    SELECT 1 FROM study_memberships WHERE study_id = ? AND user_id = ? AND role = 'RESEARCHER'
+                    SELECT 1 FROM studies s
+                    JOIN users u ON u.id = s.responsible_user_id
+                    WHERE s.id = ? AND s.responsible_user_id = ? AND u.role = 'RESEARCHER'
                 )""", Boolean.class, studyId, userId, studyId, userId);
         return Boolean.TRUE.equals(exists);
     }
@@ -166,14 +153,22 @@ public class StudyMembershipQueryRepository {
      *
      * @param userId identificador da conta
      * @param studyId identificador do estudo
-     * @return {@code true} quando a conta é {@code responsible_user_id} do estudo
+     * @return {@code true} quando a conta é {@code responsible_user_id} com vínculo ou perfil {@code RESEARCHER}
      */
     public boolean isResponsibleResearcherInStudy(Long userId, Long studyId) {
-        Boolean exists = jdbc.queryForObject(
-                "SELECT EXISTS (SELECT 1 FROM studies WHERE id = ? AND responsible_user_id = ?)",
-                Boolean.class,
-                studyId,
-                userId);
+        Boolean exists = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM studies s
+                    JOIN users u ON u.id = s.responsible_user_id
+                    WHERE s.id = ? AND s.responsible_user_id = ?
+                      AND (u.role = 'RESEARCHER'
+                           OR EXISTS (
+                               SELECT 1 FROM study_memberships sm
+                               WHERE sm.study_id = s.id
+                                 AND sm.user_id = s.responsible_user_id
+                                 AND sm.role = 'RESEARCHER'
+                           ))
+                )""", Boolean.class, studyId, userId);
         return Boolean.TRUE.equals(exists);
     }
 
@@ -186,9 +181,12 @@ public class StudyMembershipQueryRepository {
     public List<Long> findResearcherStudyIds(Long userId) {
         return jdbc.queryForList("""
                 SELECT study_id FROM (
-                    SELECT id AS study_id FROM studies WHERE responsible_user_id = ?
+                    SELECT study_id FROM study_memberships
+                    WHERE user_id = ? AND role = 'RESEARCHER'
                     UNION
-                    SELECT study_id FROM study_memberships WHERE user_id = ? AND role = 'RESEARCHER'
+                    SELECT s.id AS study_id FROM studies s
+                    JOIN users u ON u.id = s.responsible_user_id
+                    WHERE s.responsible_user_id = ? AND u.role = 'RESEARCHER'
                 ) researcher_studies
                 ORDER BY study_id ASC
                 """, Long.class, userId, userId);
@@ -217,7 +215,9 @@ public class StudyMembershipQueryRepository {
                        'RESEARCHER' AS role,
                        TRUE AS responsible
                 FROM studies s
+                JOIN users u ON u.id = s.responsible_user_id
                 WHERE s.responsible_user_id = ?
+                  AND u.role = 'RESEARCHER'
                   AND NOT EXISTS (
                       SELECT 1
                       FROM study_memberships sm
