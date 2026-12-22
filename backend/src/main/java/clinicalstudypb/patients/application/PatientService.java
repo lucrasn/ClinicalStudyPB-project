@@ -127,6 +127,7 @@ public class PatientService {
                 user.getEmail(),
                 PatientAccountStatus.DEACTIVATED,
                 false,
+                false,
                 null,
                 null,
                 studies);
@@ -162,6 +163,7 @@ public class PatientService {
                 user.getEmail(),
                 PatientAccountStatus.ARCHIVED,
                 hasActiveParticipation(studies),
+                false,
                 null,
                 user.getArchivedAt(),
                 studies);
@@ -171,7 +173,19 @@ public class PatientService {
         User user = userService.findLockedById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Paciente não encontrado: " + userId));
         if (user.getRole() != UserRole.PARTICIPANT) {
-            throw new ResourceNotFoundException("Paciente não encontrado: " + userId);
+            if (!queryRepository.hasCandidateOrParticipation(userId)) {
+                throw new ResourceNotFoundException("Paciente não encontrado: " + userId);
+            }
+            throw new PatientConflictException(
+                    PatientConflictException.STAFF_ACCOUNT_MANAGED_IN_USERS,
+                    "Contas da equipe ou com vínculo de pesquisador devem ser gerenciadas pelo administrador "
+                            + "em /api/users.");
+        }
+        if (queryRepository.hasResearcherMembership(userId)) {
+            throw new PatientConflictException(
+                    PatientConflictException.STAFF_ACCOUNT_MANAGED_IN_USERS,
+                    "Contas da equipe ou com vínculo de pesquisador devem ser gerenciadas pelo administrador "
+                            + "em /api/users.");
         }
         return user;
     }
@@ -214,6 +228,7 @@ public class PatientService {
                 row.email(),
                 status,
                 hasActiveParticipation(studies),
+                row.staffAccount(),
                 activationExpiresAt,
                 archivedAt,
                 studies);

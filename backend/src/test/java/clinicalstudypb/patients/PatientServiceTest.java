@@ -77,14 +77,15 @@ class PatientServiceTest {
         assertThrows(InvalidPatientFilterException.class, () -> service.list(null, "a".repeat(121)));
         verifyNoInteractions(queryRepository);
 
-        PatientAccountRow active = new PatientAccountRow(1L, "Ana", "ana@t.local", true, false, null, null);
+        PatientAccountRow active = new PatientAccountRow(1L, "Ana", "ana@t.local", true, false, null, null, false);
         PatientAccountRow pending = new PatientAccountRow(2L, "Bruno", "bruno@t.local", false, true, null,
-                STORED_NOW.plusSeconds(3600));
+                STORED_NOW.plusSeconds(3600), false);
         PatientAccountRow expired = new PatientAccountRow(3L, "Carla", "carla@t.local", false, true, null,
-                STORED_NOW);
+                STORED_NOW, false);
         PatientAccountRow archived = new PatientAccountRow(4L, "Davi", "davi@t.local", false, true,
-                STORED_NOW.minusSeconds(60), null);
-        PatientAccountRow deactivated = new PatientAccountRow(5L, "Eva", "eva@t.local", false, false, null, null);
+                STORED_NOW.minusSeconds(60), null, false);
+        PatientAccountRow deactivated = new PatientAccountRow(
+                5L, "Eva", "eva@t.local", false, false, null, null, false);
 
         when(queryRepository.findParticipantAccounts(null))
                 .thenReturn(List.of(active, pending, expired, archived, deactivated));
@@ -190,16 +191,16 @@ class PatientServiceTest {
         verify(invitationService).invalidate(6L);
 
         PatientAccountView nullStudies = new PatientAccountView(
-                6L, "Ana", "ana@t.local", PatientAccountStatus.ARCHIVED, false, null, STORED_NOW, null);
+                6L, "Ana", "ana@t.local", PatientAccountStatus.ARCHIVED, false, false, null, STORED_NOW, null);
         assertTrue(nullStudies.studies().isEmpty());
         assertTrue(new PatientAccountResponse(
-                6L, "Ana", "ana@t.local", PatientAccountStatus.ARCHIVED, false, null, STORED_NOW, null)
+                6L, "Ana", "ana@t.local", PatientAccountStatus.ARCHIVED, false, false, null, STORED_NOW, null)
                 .studies().isEmpty());
     }
 
     @Test
     void listReturnsEmptyWithoutLoadingStudiesWhenStatusFilterMatchesNoAccount() {
-        PatientAccountRow active = new PatientAccountRow(1L, "Ana", "ana@t.local", true, false, null, null);
+        PatientAccountRow active = new PatientAccountRow(1L, "Ana", "ana@t.local", true, false, null, null, false);
         when(queryRepository.findParticipantAccounts(null)).thenReturn(List.of(active));
 
         assertTrue(service.list(PatientAccountStatus.DEACTIVATED, null).isEmpty());
@@ -227,9 +228,10 @@ class PatientServiceTest {
     @Test
     void listTreatsPendingAccountWithoutInviteAsExpiredAndArchivedFlagOverridesOtherFields() {
         PatientAccountRow pendingWithoutInvite = new PatientAccountRow(
-                7L, "Gil", "gil@t.local", false, true, null, null);
+                7L, "Gil", "gil@t.local", false, true, null, null, false);
         PatientAccountRow archivedWithStaleInvite = new PatientAccountRow(
-                8L, "Iris", "iris@t.local", false, true, STORED_NOW.minusSeconds(30), STORED_NOW.plusSeconds(60));
+                8L, "Iris", "iris@t.local", false, true, STORED_NOW.minusSeconds(30),
+                STORED_NOW.plusSeconds(60), false);
         when(queryRepository.findParticipantAccounts(null))
                 .thenReturn(List.of(pendingWithoutInvite, archivedWithStaleInvite));
         when(queryRepository.findStudySummariesByUserIds(List.of(7L, 8L))).thenReturn(Map.of());
@@ -316,6 +318,33 @@ class PatientServiceTest {
         assertTrue(result.hasActiveParticipation());
         assertEquals(List.of(activeStudy), result.studies());
         verify(invitationService).invalidate(16L);
+    }
+
+    @Test
+    void deactivateAndArchiveRejectHybridStaffAccountsWithConflict() {
+        User hybridResearcher = new User("Paula Pesq", "paula@t.local", "hash", UserRole.RESEARCHER);
+        ReflectionTestUtils.setField(hybridResearcher, "id", 20L);
+        when(userService.findLockedById(20L)).thenReturn(Optional.of(hybridResearcher));
+        when(queryRepository.hasCandidateOrParticipation(20L)).thenReturn(true);
+
+        PatientConflictException researcherDeactivate = assertThrows(PatientConflictException.class,
+                () -> service.deactivate(20L));
+        PatientConflictException researcherArchive = assertThrows(PatientConflictException.class,
+                () -> service.archiveExpired(20L));
+        assertEquals(PatientConflictException.STAFF_ACCOUNT_MANAGED_IN_USERS, researcherDeactivate.getCode());
+        assertEquals(PatientConflictException.STAFF_ACCOUNT_MANAGED_IN_USERS, researcherArchive.getCode());
+
+        User hybridParticipant = participant(21L, true, false, null);
+        when(userService.findLockedById(21L)).thenReturn(Optional.of(hybridParticipant));
+        when(queryRepository.hasResearcherMembership(21L)).thenReturn(true);
+
+        PatientConflictException participantDeactivate = assertThrows(PatientConflictException.class,
+                () -> service.deactivate(21L));
+        PatientConflictException participantArchive = assertThrows(PatientConflictException.class,
+                () -> service.archiveExpired(21L));
+        assertEquals(PatientConflictException.STAFF_ACCOUNT_MANAGED_IN_USERS, participantDeactivate.getCode());
+        assertEquals(PatientConflictException.STAFF_ACCOUNT_MANAGED_IN_USERS, participantArchive.getCode());
+        verify(userService, never()).saveAndFlush(any());
     }
 
     private static User participant(Long id, boolean active, boolean activationPending, Instant archivedAt) {

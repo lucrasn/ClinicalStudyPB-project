@@ -64,8 +64,9 @@ public class PatientQueryRepository {
     }
 
     /**
-     * Lista contas {@code PARTICIPANT} com filtro textual opcional por nome ou e-mail,
-     * ordenadas por nome (case-insensitive) e {@code userId} crescente.
+     * Lista contas {@code PARTICIPANT} e contas híbridas {@code RESEARCHER} com candidaturas ou
+     * participações, aplicando filtro textual opcional por nome ou e-mail e sinalizando
+     * {@code staffAccount} conforme RF31.
      *
      * @param normalizedSearch termo já normalizado em minúsculas, ou {@code null}
      * @return linhas brutas das contas encontradas com expiração do convite pendente
@@ -78,11 +79,24 @@ public class PatientQueryRepository {
                        u.active,
                        u.activation_pending,
                        u.archived_at,
-                       i.expires_at AS activation_expires_at
+                       i.expires_at AS activation_expires_at,
+                       (u.role <> 'PARTICIPANT'
+                        OR EXISTS (
+                            SELECT 1
+                            FROM study_memberships sm
+                            WHERE sm.user_id = u.id AND sm.role = 'RESEARCHER'
+                        )
+                        OR EXISTS (
+                            SELECT 1
+                            FROM studies s
+                            WHERE s.responsible_user_id = u.id
+                        )) AS staff_account
                 FROM users u
                 LEFT JOIN candidate_activation_invites i
                        ON i.user_id = u.id AND i.used_at IS NULL
-                WHERE u.role = 'PARTICIPANT'
+                WHERE (u.role = 'PARTICIPANT'
+                       OR (u.role = 'RESEARCHER'
+                           AND EXISTS (SELECT 1 FROM candidates c WHERE c.user_id = u.id)))
                 """);
         List<Object> params = new ArrayList<>();
         if (normalizedSearch != null) {
@@ -99,7 +113,8 @@ public class PatientQueryRepository {
                 rs.getBoolean("active"),
                 rs.getBoolean("activation_pending"),
                 toInstant(rs.getTimestamp("archived_at")),
-                toInstant(rs.getTimestamp("activation_expires_at"))), params.toArray());
+                toInstant(rs.getTimestamp("activation_expires_at")),
+                rs.getBoolean("staff_account")), params.toArray());
     }
 
     /**
@@ -140,6 +155,42 @@ public class PatientQueryRepository {
         return Boolean.TRUE.equals(exists);
     }
 
+    /**
+     * Verifica se a conta possui ao menos uma candidatura registrada em qualquer estudo.
+     *
+     * @param userId identificador da conta
+     * @return {@code true} quando a conta já atuou como candidata/participante
+     */
+    public boolean hasCandidateOrParticipation(Long userId) {
+        Boolean exists = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM candidates c
+                    WHERE c.user_id = ?
+                )""", Boolean.class, userId);
+        return Boolean.TRUE.equals(exists);
+    }
+
+    /**
+     * Verifica se a conta possui vínculo {@code RESEARCHER} em algum estudo (ou é responsável por algum).
+     *
+     * @param userId identificador da conta
+     * @return {@code true} quando a conta possui atuação de pesquisa em ao menos um estudo
+     */
+    public boolean hasResearcherMembership(Long userId) {
+        Boolean exists = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM study_memberships sm
+                    WHERE sm.user_id = ? AND sm.role = 'RESEARCHER'
+                ) OR EXISTS (
+                    SELECT 1
+                    FROM studies s
+                    WHERE s.responsible_user_id = ?
+                )""", Boolean.class, userId, userId);
+        return Boolean.TRUE.equals(exists);
+    }
+
     private static PatientStudySummary mapStudySummary(ResultSet rs) throws SQLException {
         long rawParticipantId = rs.getLong("participant_id");
         Long participantId = rs.wasNull() ? null : rawParticipantId;
@@ -166,7 +217,7 @@ public class PatientQueryRepository {
     }
 
     /**
-     * Projeção bruta de conta {@code PARTICIPANT} com eventual convite não utilizado.
+     * Projeção bruta de conta visível em {@code /api/patients} com eventual convite não utilizado.
      *
      * @param userId identificador da conta
      * @param name nome da pessoa
@@ -175,6 +226,7 @@ public class PatientQueryRepository {
      * @param activationPending sinalizador de ativação inicial pendente
      * @param archivedAt instante de arquivamento lógico, quando houver
      * @param unusedInviteExpiresAt expiração do convite ainda não utilizado, quando houver
+     * @param staffAccount indica conta da equipe ou com vínculo {@code RESEARCHER} em algum estudo
      */
     public record PatientAccountRow(
             Long userId,
@@ -183,6 +235,7 @@ public class PatientQueryRepository {
             boolean active,
             boolean activationPending,
             Instant archivedAt,
-            Instant unusedInviteExpiresAt) {
+            Instant unusedInviteExpiresAt,
+            boolean staffAccount) {
     }
 }

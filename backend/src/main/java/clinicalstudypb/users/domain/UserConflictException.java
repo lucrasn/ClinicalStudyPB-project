@@ -16,6 +16,15 @@ public class UserConflictException extends RuntimeException {
     /** Operação que deixaria o sistema sem nenhum administrador ativo. */
     public static final String LAST_ACTIVE_ADMINISTRATOR = "LAST_ACTIVE_ADMINISTRATOR";
 
+    /** Tentativa de promover para administrador ou coordenador uma conta com vínculo {@code PARTICIPANT}. */
+    public static final String USER_HAS_PARTICIPANT_MEMBERSHIP = "USER_HAS_PARTICIPANT_MEMBERSHIP";
+
+    /** Conta possui participação {@code ACTIVE} em ao menos um estudo e exige retirada via RF16 antes. */
+    public static final String PATIENT_HAS_ACTIVE_PARTICIPATION = "PATIENT_HAS_ACTIVE_PARTICIPATION";
+
+    /** Conta possui vínculos registrados em {@code study_memberships} e não pode ser excluída fisicamente. */
+    public static final String USER_HAS_STUDY_MEMBERSHIP = "USER_HAS_STUDY_MEMBERSHIP";
+
     private final String code;
 
     /**
