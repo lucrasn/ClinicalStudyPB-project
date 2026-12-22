@@ -56,7 +56,7 @@ public class StudyMembershipController {
      * @return vínculos ordenados do estudo
      */
     @GetMapping
-    @PreAuthorize("@studyMembershipAccess.canAccessStudyMemberships()")
+    @PreAuthorize("@studyAccess.canListMemberships(#studyId)")
     @Operation(summary = "Lista os vínculos de papel do estudo (RF31, T36.2)",
             description = "Leitura por ADMINISTRATOR, COORDINATOR ou conta com vínculo RESEARCHER neste estudo.",
             responses = {

@@ -10,7 +10,6 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import clinicalstudypb.memberships.application.StudyMembershipAccess;
 import clinicalstudypb.memberships.application.StudyMembershipService;
 import clinicalstudypb.memberships.application.StudyMembershipSyncService;
 import clinicalstudypb.memberships.domain.StudyMembership;
@@ -77,7 +76,6 @@ class StudyMembershipServiceTest {
 
     private StudyMembershipService service;
     private StudyMembershipSyncService syncService;
-    private StudyMembershipAccess access;
 
     @BeforeEach
     void setUp() {
@@ -85,7 +83,6 @@ class StudyMembershipServiceTest {
         service = new StudyMembershipService(
                 membershipRepository, queryRepository, studyService, userService, currentActor, clock);
         syncService = new StudyMembershipSyncService(membershipRepository, queryRepository, clock);
-        access = new StudyMembershipAccess(currentActor, syncService);
     }
 
     @AfterEach
@@ -243,7 +240,7 @@ class StudyMembershipServiceTest {
     }
 
     @Test
-    void syncServiceAndAccessDelegateAndCurrentActorReadsRole() {
+    void syncServiceDelegatesAndCurrentActorReadsRole() {
         syncService.ensureResearcherMembership(10L, 3L, 1L);
         verify(queryRepository).insertIfAbsent(10L, 3L, StudyRole.RESEARCHER, TRUNCATED_NOW, 1L);
 
@@ -262,19 +259,6 @@ class StudyMembershipServiceTest {
         assertTrue(syncService.existsByUserIdAndRole(9L, StudyRole.RESEARCHER));
         assertTrue(syncService.existsByUserId(9L));
         assertTrue(syncService.hasActiveParticipation(9L));
-
-        when(currentActor.role()).thenReturn(UserRole.ADMINISTRATOR);
-        assertTrue(access.canAccessStudyMemberships());
-        when(currentActor.role()).thenReturn(UserRole.COORDINATOR);
-        assertTrue(access.canAccessStudyMemberships());
-        when(currentActor.role()).thenReturn(UserRole.RESEARCHER);
-        assertTrue(access.canAccessStudyMemberships());
-        when(currentActor.role()).thenReturn(UserRole.PARTICIPANT);
-        when(currentActor.userId()).thenReturn(9L);
-        assertTrue(access.canAccessStudyMemberships());
-        when(currentActor.userId()).thenReturn(15L);
-        when(membershipRepository.existsByUserIdAndRole(15L, StudyRole.RESEARCHER)).thenReturn(false);
-        assertFalse(access.canAccessStudyMemberships());
 
         CurrentActor realActor = new CurrentActor();
         assertThrows(AccessDeniedException.class, realActor::role);
