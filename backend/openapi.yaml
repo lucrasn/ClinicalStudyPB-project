@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: ClinicalStudyPB API
-  version: 1.12.0
+  version: 1.13.0
   description: |
     Contrato da Release 1 (RF01 a RF11) e da Release 2 em andamento. As rotas
     da Sprint 3 (identidade, ativação e decisão de consentimento do candidato;
@@ -11,9 +11,10 @@ info:
     solicitação de retirada voluntária, RF20; painel de acompanhamento e
     relatório simplificado com exportação CSV, RF21 e RF22; gestão de contas de
     pacientes/candidatos, Backlog 2.2 a 2.4) e da Sprint 5 em andamento
-    (identidade única e papéis por estudo, RF31) são o alvo acordado; sua
-    presença aqui não indica implementação pronta, e novas rotas só aparecem no
-    Swagger UI gerado pela aplicação depois de implementadas.
+    (identidade única e papéis por estudo, RF31; duração e prevenção de
+    sobreposição de visitas, RF23) são o alvo acordado; sua presença aqui não
+    indica implementação pronta, e novas rotas só aparecem no Swagger UI gerado
+    pela aplicação depois de implementadas.
 
     Convenções acordadas:
     - Os nomes JSON usam camelCase; os nomes do banco permanecem em snake_case.
@@ -66,6 +67,18 @@ info:
       hasParticipantAccess=true, sempre restritas aos dados da própria conta.
       A descoberta de contexto é aditiva no LoginResponse e disponível em tempo
       real em GET /api/me/context.
+    - No RF23 (duração e prevenção de sobreposição de visitas), visitas previstas
+      e agendadas registram durationMinutes (inteiro positivo entre 1 e 1440;
+      padrão 60 minutos no backfill de registros legados e quando omitido por
+      clientes antigos no protocolo). Cada visita agendada ocupa o intervalo
+      semiaberto [scheduledAt, endsAt) em UTC (endsAt = scheduledAt + durationMinutes);
+      a janela contra startDate..endDate do estudo é avaliada no fuso
+      America/Fortaleza (cobrindo scheduledAt e endsAt - 1 ns). Agendamentos e
+      reagendamentos aceitos da mesma participação (participantId) não podem
+      sobrepor outra visita não cancelada (status <> CANCELLED), respondendo
+      409 VISIT_TIME_CONFLICT sob bloqueio pessimista estudo -> participante;
+      visitas CANCELLED não bloqueiam horários e intervalos adjacentes
+      (endsAt == scheduledAt) são válidos.
     - Erros de regra de negócio da Release 2 trazem `code` estável no ProblemDetail.
 servers:
   - url: /
@@ -958,6 +971,12 @@ paths:
         Somente RESEARCHER responsável em PLANNING ou RECRUITMENT. A data prevista
         deve estar dentro do período do estudo. Deve haver ao menos uma atividade.
         position opcional insere no meio e desloca as visitas seguintes.
+
+        Duração prevista (RF23, T37.1):
+        - durationMinutes define a duração padrão da visita em minutos (inteiro
+          entre 1 e 1440). Quando omitido por clientes legados, assume 60 minutos.
+        - 400 INVALID_VISIT_DURATION: durationMinutes menor ou igual a 0 ou
+          superior a 1440.
       security:
         - bearerAuth: []
       requestBody:
@@ -970,6 +989,7 @@ paths:
               name: Avaliação inicial
               plannedDate: '2027-02-10'
               position: 1
+              durationMinutes: 60
               activities:
                 - name: Entrevista inicial
                   description: Registrar histórico clínico
@@ -1042,7 +1062,10 @@ paths:
     get:
       tags: [Visitas previstas]
       summary: Consulta uma visita prevista com suas atividades
-      description: RESEARCHER ou COORDINATOR. A visita deve pertencer ao estudo da rota.
+      description: |
+        COORDINATOR ou conta com vínculo RESEARCHER neste estudo (RF31);
+        pesquisador sem vínculo no estudo recebe 403. A visita deve pertencer ao
+        estudo da rota.
       security:
         - bearerAuth: []
       responses:
@@ -1069,6 +1092,14 @@ paths:
         A ordem da lista define posições 1..N. Ao menos uma atividade permanece.
         Omitir uma atividade que já tem resultado registrado (RF14) responde
         409 ACTIVITY_HAS_RESULTS.
+
+        Duração prevista (RF23, T37.1):
+        - Quando durationMinutes for informado, deve ser inteiro entre 1 e 1440
+          (caso contrário responde 400 INVALID_VISIT_DURATION). Quando omitido
+          por cliente legado, preserva a duração atual da visita prevista.
+        - Alterar durationMinutes no protocolo afeta apenas novos agendamentos;
+          visitas já agendadas em scheduled_visits preservam sua duração e
+          término registrados.
       security:
         - bearerAuth: []
       requestBody:
@@ -1927,23 +1958,45 @@ paths:
           $ref: '#/components/responses/NotFound'
     post:
       tags: [Visitas agendadas]
-      summary: Agenda uma visita prevista para o participante (RF12, T18.1)
+      summary: Agenda uma visita prevista para o participante (RF12, RF23, T18.1, T37.1)
       description: |
-        Somente COORDINATOR. Cria a visita com status SCHEDULED e version 0.
+        Somente COORDINATOR. Cria a visita com status SCHEDULED e version 0,
+        serializando a operação com bloqueio pessimista na ordem estudo ->
+        participante para impedir duplicidade e sobreposição de horários em
+        requisições concorrentes.
+
+        Duração e intervalo (RF23, T37.1):
+        - durationMinutes é opcional no corpo: se omitido, herda
+          plannedVisit.durationMinutes; se informado, deve ser inteiro entre 1 e
+          1440.
+        - A visita ocupa o intervalo semiaberto [scheduledAt, endsAt) em UTC,
+          com endsAt = scheduledAt + durationMinutes.
+        - Não pode sobrepor outra visita não cancelada (status <> CANCELLED:
+          SCHEDULED, DONE ou ABSENT) da mesma participação (participantId): há
+          conflito sse existing.scheduledAt < newEndsAt e
+          newScheduledAt < existing.endsAt.
+        - Visitas CANCELLED não bloqueiam horários; intervalos adjacentes
+          (existing.endsAt == newScheduledAt ou newEndsAt == existing.scheduledAt)
+          são válidos.
 
         Regras e erros:
         - 400 PLANNED_VISIT_NOT_IN_STUDY: plannedVisitId não pertence ao estudo da rota.
+        - 400 INVALID_VISIT_DURATION: durationMinutes menor ou igual a 0 ou
+          superior a 1440.
         - 400 VISIT_DATE_NOT_FUTURE: scheduledAt não é posterior ao instante atual.
-        - 400 VISIT_DATE_OUTSIDE_STUDY_PERIOD: a data de scheduledAt está fora
-          do período do estudo (startDate a endDate, inclusive). A data é o dia
-          de scheduledAt no fuso America/Fortaleza, qualquer que seja o offset
-          enviado, para que o mesmo instante tenha sempre a mesma resposta.
+        - 400 VISIT_DATE_OUTSIDE_STUDY_PERIOD: a data de scheduledAt ou do último
+          instante ocupado (endsAt - 1 ns) no fuso America/Fortaleza está fora
+          do período do estudo (startDate a endDate, inclusive), qualquer que
+          seja o offset enviado.
         - 409 STUDY_STATUS_DOES_NOT_ALLOW_SCHEDULING: estudo fora de RECRUITMENT
           ou EXECUTION (PLANNING, CLOSED e CANCELLED recusam).
         - 409 PARTICIPANT_WITHDRAWN: participante retirado (RF16).
         - 409 VISIT_ALREADY_SCHEDULED: o participante já tem visita SCHEDULED ou
           DONE para a mesma visita prevista. Visitas ABSENT ou CANCELLED não
           impedem um novo agendamento.
+        - 409 VISIT_TIME_CONFLICT: o intervalo [scheduledAt, endsAt) sobrepõe
+          outra visita não cancelada da mesma participação (inclusive em
+          requisições simultâneas).
 
         Para remarcar diretamente sem solicitação do participante, registre o
         desfecho CANCELLED com justificativa e agende de novo. Quando houver
@@ -1961,6 +2014,7 @@ paths:
             example:
               plannedVisitId: 3
               scheduledAt: '2026-11-20T09:00:00-03:00'
+              durationMinutes: 60
       responses:
         '201':
           description: Visita agendada
@@ -2080,6 +2134,8 @@ paths:
                 plannedVisitId: 3
                 plannedVisitName: Avaliação inicial
                 scheduledAt: '2026-11-20T09:00:00-03:00'
+                durationMinutes: 60
+                endsAt: '2026-11-20T10:00:00-03:00'
                 status: DONE
                 createdByUserId: 2
                 createdAt: '2026-11-13T14:30:00-03:00'
@@ -2154,28 +2210,37 @@ paths:
       tags: [Visitas agendadas]
       parameters:
         - $ref: '#/components/parameters/RescheduleRequestVersion'
-      summary: Aceita ou recusa uma solicitação de reagendamento (RF19, T28.1)
+      summary: Aceita ou recusa uma solicitação de reagendamento (RF19, RF23, T28.1, T37.1)
       description: |
         Somente COORDINATOR; RESEARCHER, PARTICIPANT e ADMINISTRATOR recebem 403.
         Usa travamento otimista por If-Match (VisitRescheduleRequest.version) e
         bloqueio pessimista na ordem estudo -> participante -> visita para
-        evitar decisões duplicadas ou corrida com desfecho (RF13) e retirada
-        (RF16).
+        evitar decisões duplicadas ou corrida com desfecho (RF13), retirada
+        (RF16) e agendamentos simultâneos (RF23).
 
         Comportamento por decisão:
         - ACCEPTED: exige newScheduledAt futura dentro do período do estudo
-          (fuso America/Fortaleza); note é opcional. Na mesma transação:
-          (1) marca a visita original SCHEDULED como CANCELLED com justificativa
-          de reagendamento aceito e atualiza sua version; (2) cria nova visita
-          SCHEDULED para a mesma plannedVisitId com version=0 e sem herdar
+          (fuso America/Fortaleza, cobrindo newScheduledAt e newEndsAt - 1 ns);
+          durationMinutes é opcional (quando omitido, herda a durationMinutes da
+          visita original; quando informado, deve estar entre 1 e 1440); note é
+          opcional. Antes de gravar, valida ausência de sobreposição do
+          intervalo semiaberto [newScheduledAt, newEndsAt) com qualquer outra
+          visita não cancelada da mesma participação, desconsiderando a própria
+          visita original que será cancelada nesta transação. Na mesma
+          transação: (1) marca a visita original SCHEDULED como CANCELLED com
+          justificativa de reagendamento aceito e atualiza sua version; (2) cria
+          nova visita SCHEDULED para a mesma plannedVisitId com durationMinutes
+          resolvido, endsAt calculado, version=0 e sem herdar
           presenceConfirmedAt; (3) atualiza a solicitação para ACCEPTED com
-          newScheduledVisitId, newScheduledAt, autoria, instante e version+1.
+          newScheduledVisitId, newScheduledAt, newDurationMinutes, newEndsAt,
+          autoria, instante e version+1.
         - DECLINED: exige note preenchida após trim (justificativa obrigatória);
-          newScheduledAt não deve ser informada (seu envio responde 400
-          RESCHEDULE_NEW_DATE_NOT_ALLOWED). Mantém a visita original SCHEDULED
-          inalterada (incluindo eventual presenceConfirmedAt) e atualiza a
-          solicitação para DECLINED com decisionNote, autoria, instante e
-          version+1.
+          newScheduledAt e durationMinutes não devem ser informados (seus envios
+          respondem 400 RESCHEDULE_NEW_DATE_NOT_ALLOWED e 400
+          RESCHEDULE_NEW_DURATION_NOT_ALLOWED). Mantém a visita original
+          SCHEDULED inalterada (incluindo eventual presenceConfirmedAt) e
+          atualiza a solicitação para DECLINED com decisionNote, autoria,
+          instante e version+1.
 
         Regras e erros (em ordem de avaliação após validar formato e escopo):
         - 400 INVALID_IF_MATCH: cabeçalho If-Match ausente, vazio ou diferente
@@ -2185,9 +2250,14 @@ paths:
         - 400 RESCHEDULE_NEW_DATE_REQUIRED: decision=ACCEPTED sem newScheduledAt.
         - 400 RESCHEDULE_NEW_DATE_NOT_ALLOWED: newScheduledAt informada com
           decision=DECLINED.
+        - 400 RESCHEDULE_NEW_DURATION_NOT_ALLOWED: durationMinutes informada com
+          decision=DECLINED.
+        - 400 INVALID_VISIT_DURATION: durationMinutes menor ou igual a 0 ou
+          superior a 1440 em decision=ACCEPTED.
         - 400 VISIT_DATE_NOT_FUTURE: newScheduledAt não é posterior ao instante atual.
-        - 400 VISIT_DATE_OUTSIDE_STUDY_PERIOD: data de newScheduledAt (fuso
-          America/Fortaleza) fora de startDate a endDate do estudo.
+        - 400 VISIT_DATE_OUTSIDE_STUDY_PERIOD: data de newScheduledAt ou do
+          último instante ocupado (newEndsAt - 1 ns) no fuso America/Fortaleza
+          fora de startDate a endDate do estudo.
         - 400 RESCHEDULE_DECISION_NOTE_REQUIRED: decision=DECLINED sem note
           preenchida após trim.
         - 404: estudo ou solicitação inexistente, ou solicitação pertencente a
@@ -2205,6 +2275,9 @@ paths:
         - 409 VISIT_ALREADY_SCHEDULED: o participante já possui outra visita
           SCHEDULED ou DONE para a mesma visita prevista (desconsiderando a
           própria visita original cancelada atomicamente no ACCEPTED).
+        - 409 VISIT_TIME_CONFLICT: o novo intervalo [newScheduledAt, newEndsAt)
+          sobrepõe outra visita não cancelada da mesma participação (RF23; a
+          visita original cancelada atomicamente é desconsiderada).
       security:
         - bearerAuth: []
       requestBody:
@@ -2218,6 +2291,7 @@ paths:
                 value:
                   decision: ACCEPTED
                   newScheduledAt: '2027-03-17T14:00:00-03:00'
+                  durationMinutes: 60
                   note: Horário ajustado conforme disponibilidade do ambulatório
               recusada:
                 value:
@@ -2247,6 +2321,8 @@ paths:
                       plannedVisitId: 3
                       plannedVisitName: Retorno
                       originalScheduledAt: '2027-03-10T12:00:00Z'
+                      originalDurationMinutes: 60
+                      originalEndsAt: '2027-03-10T13:00:00Z'
                       status: ACCEPTED
                       reason: Tenho exame em outra cidade na mesma manhã
                       suggestedScheduledAt: '2027-03-17T17:00:00Z'
@@ -2257,6 +2333,8 @@ paths:
                       decisionNote: Horário ajustado conforme disponibilidade do ambulatório
                       newScheduledVisitId: 18
                       newScheduledAt: '2027-03-17T17:00:00Z'
+                      newDurationMinutes: 60
+                      newEndsAt: '2027-03-17T18:00:00Z'
                       version: 1
                     originalVisit:
                       id: 15
@@ -2266,6 +2344,8 @@ paths:
                       plannedVisitId: 3
                       plannedVisitName: Retorno
                       scheduledAt: '2027-03-10T12:00:00Z'
+                      durationMinutes: 60
+                      endsAt: '2027-03-10T13:00:00Z'
                       status: CANCELLED
                       createdByUserId: 2
                       createdAt: '2027-02-15T12:00:00Z'
@@ -2281,6 +2361,8 @@ paths:
                       plannedVisitId: 3
                       plannedVisitName: Retorno
                       scheduledAt: '2027-03-17T17:00:00Z'
+                      durationMinutes: 60
+                      endsAt: '2027-03-17T18:00:00Z'
                       status: SCHEDULED
                       createdByUserId: 2
                       createdAt: '2027-03-02T11:00:00Z'
@@ -2296,6 +2378,8 @@ paths:
                       plannedVisitId: 3
                       plannedVisitName: Retorno
                       originalScheduledAt: '2027-03-10T12:00:00Z'
+                      originalDurationMinutes: 60
+                      originalEndsAt: '2027-03-10T13:00:00Z'
                       status: DECLINED
                       reason: Tenho exame em outra cidade na mesma manhã
                       requestedByUserId: 9
@@ -2312,6 +2396,8 @@ paths:
                       plannedVisitId: 3
                       plannedVisitName: Retorno
                       scheduledAt: '2027-03-10T12:00:00Z'
+                      durationMinutes: 60
+                      endsAt: '2027-03-10T13:00:00Z'
                       status: SCHEDULED
                       createdByUserId: 2
                       createdAt: '2027-02-15T12:00:00Z'
@@ -2660,6 +2746,7 @@ paths:
                       name: Visita inicial
                       plannedDate: '2027-02-01'
                       position: 1
+                      durationMinutes: 60
                       activities:
                         - id: 21
                           name: Coleta inicial
@@ -2762,7 +2849,8 @@ paths:
         parâmetro, e só as visitas das participações da própria conta aparecem,
         de todos os seus estudos como participante (inclusive de participação
         retirada). Cada visita inclui a lista de atividades previstas na ordem
-        do protocolo (`[]` quando não houver).
+        do protocolo (`[]` quando não houver), além de durationMinutes e endsAt
+        (RF23) para exibição de início, término e duração no aplicativo.
         - upcoming: visitas SCHEDULED, aguardando desfecho, por scheduledAt
           crescente (a mais próxima primeiro). Inclui visita cuja data já passou
           e que ainda não teve o desfecho registrado.
@@ -2794,6 +2882,8 @@ paths:
                     plannedVisitId: 3
                     plannedVisitName: Retorno
                     scheduledAt: '2027-03-10T12:00:00Z'
+                    durationMinutes: 60
+                    endsAt: '2027-03-10T13:00:00Z'
                     status: SCHEDULED
                     presenceConfirmedAt: '2027-03-01T14:20:00Z'
                     activities:
@@ -2809,6 +2899,8 @@ paths:
                     plannedVisitId: 2
                     plannedVisitName: Avaliação inicial
                     scheduledAt: '2027-02-01T12:00:00Z'
+                    durationMinutes: 60
+                    endsAt: '2027-02-01T13:00:00Z'
                     status: CANCELLED
                     outcomeAt: '2027-01-20T13:00:00Z'
                     cancellationReason: Participante pediu para remarcar
@@ -2870,6 +2962,8 @@ paths:
                 plannedVisitId: 3
                 plannedVisitName: Retorno
                 scheduledAt: '2027-03-10T12:00:00Z'
+                durationMinutes: 60
+                endsAt: '2027-03-10T13:00:00Z'
                 status: SCHEDULED
                 presenceConfirmedAt: '2027-03-01T14:20:00Z'
                 activities:
@@ -4064,6 +4158,18 @@ components:
           type: integer
           minimum: 1
           description: Posição de inserção; nula para anexar ao fim
+        durationMinutes:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 1440
+          default: 60
+          description: |
+            Duração prevista da visita em minutos (RF23, inteiro entre 1 e 1440).
+            Opcional para retrocompatibilidade: quando omitido no cadastro (POST),
+            assume 60 minutos; quando omitido na atualização (PUT), preserva a
+            duração atual da visita prevista. Valores <= 0 ou > 1440 respondem
+            400 INVALID_VISIT_DURATION.
         activities:
           type: array
           minItems: 1
@@ -4090,6 +4196,12 @@ components:
         position:
           type: integer
           minimum: 1
+        durationMinutes:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 1440
+          description: Duração prevista padrão da visita em minutos (RF23; backfill legado = 60)
         activities:
           type: array
           items:
@@ -4489,6 +4601,18 @@ components:
           type: string
           format: date-time
           readOnly: true
+        durationMinutes:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 1440
+          readOnly: true
+          description: Duração da visita agendada em minutos (RF23; backfill legado = 60)
+        endsAt:
+          type: string
+          format: date-time
+          readOnly: true
+          description: Instante de término calculado da visita em UTC (scheduledAt + durationMinutes, RF23)
         status:
           $ref: '#/components/schemas/ScheduledVisitStatus'
         outcomeAt:
@@ -4833,9 +4957,19 @@ components:
           type: string
           format: date-time
           description: |
-            Data e hora da visita, ISO 8601 com fuso (ex. 2026-11-20T09:00:00-03:00).
-            Deve ser futura e cair dentro do período do estudo (dia no fuso
+            Data e hora de início da visita, ISO 8601 com fuso (ex. 2026-11-20T09:00:00-03:00).
+            Deve ser futura e o intervalo [scheduledAt, endsAt) deve cair dentro
+            do período do estudo (dias de scheduledAt e de endsAt - 1 ns no fuso
             America/Fortaleza).
+        durationMinutes:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 1440
+          description: |
+            Duração opcional da visita em minutos (RF23, inteiro entre 1 e 1440).
+            Quando omitida, herda plannedVisit.durationMinutes. Valores <= 0 ou
+            > 1440 respondem 400 INVALID_VISIT_DURATION.
     VisitOutcomeRequest:
       type: object
       required: [outcome]
@@ -4877,6 +5011,18 @@ components:
         scheduledAt:
           type: string
           format: date-time
+        durationMinutes:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 1440
+          readOnly: true
+          description: Duração persistida da visita agendada em minutos (RF23; backfill legado = 60)
+        endsAt:
+          type: string
+          format: date-time
+          readOnly: true
+          description: Instante de término calculado da visita em UTC (scheduledAt + durationMinutes, RF23)
         status:
           $ref: '#/components/schemas/ScheduledVisitStatus'
         createdByUserId:
@@ -4998,6 +5144,18 @@ components:
           format: date-time
           readOnly: true
           description: Data e hora da nova visita criada; presente só quando status=ACCEPTED
+        newDurationMinutes:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 1440
+          readOnly: true
+          description: Duração em minutos da nova visita criada (RF23); presente só quando status=ACCEPTED
+        newEndsAt:
+          type: string
+          format: date-time
+          readOnly: true
+          description: Instante de término da nova visita criada em UTC (RF23); presente só quando status=ACCEPTED
     VisitRescheduleRequestSummary:
       type: object
       description: Resumo da solicitação de reagendamento mais recente vinculada a uma ScheduledVisit (RF19)
@@ -5044,6 +5202,18 @@ components:
           format: date-time
           readOnly: true
           description: Data/hora da nova visita criada; presente só em ACCEPTED
+        newDurationMinutes:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 1440
+          readOnly: true
+          description: Duração em minutos da nova visita criada (RF23); presente só em ACCEPTED
+        newEndsAt:
+          type: string
+          format: date-time
+          readOnly: true
+          description: Instante de término em UTC da nova visita criada (RF23); presente só em ACCEPTED
         version:
           type: integer
           format: int64
@@ -5088,6 +5258,18 @@ components:
           format: date-time
           readOnly: true
           description: Data/hora originalmente agendada da visita vinculada
+        originalDurationMinutes:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 1440
+          readOnly: true
+          description: Duração em minutos da visita originalmente agendada (RF23)
+        originalEndsAt:
+          type: string
+          format: date-time
+          readOnly: true
+          description: Instante de término em UTC da visita originalmente agendada (RF23)
         status:
           $ref: '#/components/schemas/RescheduleRequestStatus'
         reason:
@@ -5130,6 +5312,18 @@ components:
           format: date-time
           readOnly: true
           description: Data/hora da nova visita criada; presente só em ACCEPTED
+        newDurationMinutes:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 1440
+          readOnly: true
+          description: Duração em minutos da nova visita criada (RF23); presente só em ACCEPTED
+        newEndsAt:
+          type: string
+          format: date-time
+          readOnly: true
+          description: Instante de término em UTC da nova visita criada (RF23); presente só em ACCEPTED
         version:
           type: integer
           format: int64
@@ -5137,7 +5331,7 @@ components:
           description: Versão para If-Match na decisão; também enviada no cabeçalho ETag
     RescheduleRequestDecisionRequest:
       type: object
-      description: Decisão do coordenador sobre solicitação PENDING (RF19)
+      description: Decisão do coordenador sobre solicitação PENDING (RF19, RF23)
       required: [decision]
       properties:
         decision:
@@ -5146,10 +5340,23 @@ components:
           type: string
           format: date-time
           description: |
-            Nova data e hora da visita, ISO 8601 com fuso. Obrigatória quando
-            decision=ACCEPTED; deve ser futura e estar dentro do período do
-            estudo (dia no fuso America/Fortaleza). Deve ficar ausente em
-            DECLINED (seu envio responde 400 RESCHEDULE_NEW_DATE_NOT_ALLOWED).
+            Nova data e hora de início da visita, ISO 8601 com fuso. Obrigatória
+            quando decision=ACCEPTED; deve ser futura e o intervalo
+            [newScheduledAt, newEndsAt) deve estar dentro do período do estudo
+            (dias de newScheduledAt e newEndsAt - 1 ns no fuso America/Fortaleza).
+            Deve ficar ausente em DECLINED (seu envio responde 400
+            RESCHEDULE_NEW_DATE_NOT_ALLOWED).
+        durationMinutes:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 1440
+          description: |
+            Duração opcional da nova visita em minutos (RF23, inteiro entre 1 e
+            1440) quando decision=ACCEPTED; se omitida, herda a durationMinutes
+            da visita original. Deve ficar ausente em DECLINED (seu envio
+            responde 400 RESCHEDULE_NEW_DURATION_NOT_ALLOWED). Valores <= 0 ou
+            > 1440 respondem 400 INVALID_VISIT_DURATION.
         note:
           type: string
           maxLength: 500
