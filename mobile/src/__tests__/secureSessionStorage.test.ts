@@ -110,6 +110,29 @@ describe('armazenamento seguro da sessão', () => {
     expect(await storage.read()).toEqual({ status: 'empty' });
   });
 
+  it.each([true, false])('grava e restaura a permissão contextual (%s)', async (access) => {
+    const adapter = new FakeSecureStorage();
+    const storage = createSecureSessionStorage(adapter);
+    const contextual = { ...session, hasParticipantAccess: access };
+
+    await storage.save(contextual);
+
+    expect(JSON.parse(adapter.entries.get(SESSION_STORAGE_KEY)!)).toHaveProperty(
+      'hasParticipantAccess',
+      access,
+    );
+    expect(await storage.read()).toEqual({ status: 'restored', session: contextual });
+  });
+
+  it('descarta um registro com permissão contextual malformada', async () => {
+    const adapter = new FakeSecureStorage();
+    const storage = createSecureSessionStorage(adapter);
+    adapter.entries.set(SESSION_STORAGE_KEY, storedRecord({ hasParticipantAccess: 'true' }));
+
+    expect(await storage.read()).toEqual({ status: 'invalid', reason: 'corrupted' });
+    expect(adapter.entries.has(SESSION_STORAGE_KEY)).toBe(false);
+  });
+
   it('reports unavailable storage without trying to read a value', async () => {
     const adapter = new FakeSecureStorage();
     const storage = createSecureSessionStorage(adapter);

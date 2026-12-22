@@ -42,6 +42,28 @@ describe('sessão autenticada', () => {
     expect(session.user.mustChangePassword).toBe(false);
   });
 
+  it.each([true, false])('preserva a permissão RF31 explícita (%s)', (access) => {
+    const session = createSessionFromLoginResponse(
+      response({ hasParticipantAccess: access }),
+      NOW,
+    );
+
+    expect(session.hasParticipantAccess).toBe(access);
+  });
+
+  it('preserva a ausência da permissão em uma resposta legada', () => {
+    expect(createSessionFromLoginResponse(response(), NOW)).not.toHaveProperty(
+      'hasParticipantAccess',
+    );
+  });
+
+  it('rejeita permissão contextual em formato inválido', () => {
+    const login = { ...response(), hasParticipantAccess: 'false' };
+
+    expect(() => createSessionFromLoginResponse(login as unknown as LoginResponse, NOW))
+      .toThrow(InvalidAuthResponseError);
+  });
+
   it('rejects invalid token and expiry metadata', () => {
     const invalidResponses: LoginResponse[] = [
       response({ accessToken: '' }),

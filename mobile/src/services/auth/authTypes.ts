@@ -52,4 +52,5 @@ export interface LoginResponse {
   tokenType: 'Bearer';
   expiresIn: number;
   user: AuthUserPayload;
+  hasParticipantAccess?: boolean;
 }

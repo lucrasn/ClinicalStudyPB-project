@@ -60,11 +60,8 @@ export class SessionPersistenceError extends Error {
   }
 }
 
-interface StoredSessionRecordV1 {
+interface StoredSessionRecordV1 extends AuthSession {
   version: typeof SESSION_RECORD_VERSION;
-  accessToken: string;
-  expiresAt: number;
-  user: AuthSession['user'];
 }
 
 /**
@@ -101,13 +98,15 @@ function parseStoredSession(raw: string): StoredSessionParse {
   }
 
   const user = parseAuthUser(value.user);
+  const { hasParticipantAccess } = value;
   if (
     typeof value.accessToken !== 'string' ||
     value.accessToken.length === 0 ||
     typeof value.expiresAt !== 'number' ||
     !Number.isFinite(value.expiresAt) ||
     value.expiresAt <= 0 ||
-    user === null
+    user === null ||
+    (hasParticipantAccess !== undefined && typeof hasParticipantAccess !== 'boolean')
   ) {
     return { kind: 'corrupted' };
   }
@@ -118,6 +117,7 @@ function parseStoredSession(raw: string): StoredSessionParse {
       accessToken: value.accessToken,
       expiresAt: value.expiresAt,
       user,
+      ...(hasParticipantAccess === undefined ? {} : { hasParticipantAccess }),
     },
   };
 }
@@ -215,6 +215,7 @@ export function createSecureSessionStorage(
         accessToken: session.accessToken,
         expiresAt: session.expiresAt,
         user: session.user,
+        hasParticipantAccess: session.hasParticipantAccess,
       };
 
       try {

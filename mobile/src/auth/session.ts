@@ -10,6 +10,7 @@ export interface AuthSession {
   accessToken: string;
   expiresAt: number;
   user: AuthUser;
+  hasParticipantAccess?: boolean;
 }
 
 /** Indica que a API respondeu em um formato que não pode ser usado como sessão. */
@@ -86,7 +87,7 @@ export function createSessionFromLoginResponse(
     throw new InvalidAuthResponseError();
   }
 
-  const { accessToken, tokenType, expiresIn, user } = payload;
+  const { accessToken, tokenType, expiresIn, user, hasParticipantAccess } = payload;
   const parsedUser = parseAuthUser(user);
   if (
     typeof accessToken !== 'string' ||
@@ -95,7 +96,8 @@ export function createSessionFromLoginResponse(
     typeof expiresIn !== 'number' ||
     !Number.isFinite(expiresIn) ||
     expiresIn <= 0 ||
-    parsedUser === null
+    parsedUser === null ||
+    (hasParticipantAccess !== undefined && typeof hasParticipantAccess !== 'boolean')
   ) {
     throw new InvalidAuthResponseError();
   }
@@ -109,6 +111,7 @@ export function createSessionFromLoginResponse(
     accessToken,
     expiresAt,
     user: parsedUser,
+    ...(hasParticipantAccess === undefined ? {} : { hasParticipantAccess }),
   };
 }
 

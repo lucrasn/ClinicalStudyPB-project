@@ -123,8 +123,9 @@ function toSession(response: LoginResponse): AuthSession {
   }
 }
 
-function isParticipant(session: AuthSession): boolean {
-  return session.user.role === 'PARTICIPANT';
+function canAccessParticipantApp(session: AuthSession): boolean {
+  // Respostas e registros anteriores à RF31 não têm a permissão contextual.
+  return session.hasParticipantAccess ?? (session.user.role === 'PARTICIPANT');
 }
 
 interface AuthProviderProps {
@@ -183,7 +184,7 @@ export function AuthProvider({
           return;
         }
 
-        if (!isParticipant(restored)) {
+        if (!canAccessParticipantApp(restored)) {
           persistedRef.current = false;
           await clearStoredSession(storage);
           if (!active) {
@@ -381,7 +382,7 @@ export function AuthProvider({
     async (response: LoginResponse, attempt: number): Promise<AuthSession> => {
       const newSession = toSession(response);
 
-      if (!isParticipant(newSession)) {
+      if (!canAccessParticipantApp(newSession)) {
         // Nenhuma sessão é mantida na memória nem no armazenamento.
         throw new AuthFlowError('ROLE_NOT_ALLOWED');
       }
