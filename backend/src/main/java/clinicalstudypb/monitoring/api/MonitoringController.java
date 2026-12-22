@@ -45,7 +45,7 @@ public class MonitoringController {
      * @return fotografia consolidada de métricas reais
      */
     @GetMapping("/dashboard")
-    @PreAuthorize("hasAnyRole('RESEARCHER', 'COORDINATOR')")
+    @PreAuthorize("@studyAccess.canAccessResearchEndpoints()")
     @Operation(summary = "Consulta o painel consolidado de acompanhamento (RF21, T30.2)",
             description = "Somente RESEARCHER e COORDINATOR. Retorna métricas agregadas reais do banco "
                     + "em summary e detalhadas por estudo em ordem crescente de studyId.",

@@ -1,5 +1,6 @@
 package clinicalstudypb.monitoring.application;
 
+import clinicalstudypb.memberships.application.StudyAccessService;
 import clinicalstudypb.monitoring.domain.CandidateMetrics;
 import clinicalstudypb.monitoring.domain.InvalidMonitoringFilterException;
 import clinicalstudypb.monitoring.domain.MonitoringDashboard;
@@ -38,24 +39,28 @@ public class MonitoringService {
     private static final ZoneId FORTALEZA_ZONE = ZoneId.of("America/Fortaleza");
 
     private final MonitoringMetricsRepository repository;
+    private final StudyAccessService studyAccessService;
     private final Clock clock;
 
     /**
-     * Recebe o repositório agregado e o relógio UTC para geração das métricas.
+     * Recebe o repositório agregado, o escopo contextual de autorização e o relógio UTC.
      *
      * @param repository consultas agregadas de estudos, candidatos, participantes e visitas
+     * @param studyAccessService escopo contextual por estudo do ator autenticado (RF31)
      * @param clock relógio UTC substituível nos testes
      */
     public MonitoringService(
             MonitoringMetricsRepository repository,
+            StudyAccessService studyAccessService,
             @Qualifier("monitoringClock") Clock clock) {
         this.repository = repository;
+        this.studyAccessService = studyAccessService;
         this.clock = clock;
     }
 
     /**
      * Consulta o painel consolidado e o detalhamento por estudo em transação {@code REPEATABLE_READ}
-     * somente leitura, garantindo fotografia consistente entre todas as tabelas consultadas.
+     * somente leitura, respeitando o escopo contextual por estudo (RF21 + RF31).
      *
      * @param studyId identificador opcional do estudo para filtragem
      * @return painel consolidado com {@code generatedAt} e métricas reais do banco
@@ -64,29 +69,47 @@ public class MonitoringService {
     public MonitoringDashboard getDashboard(Long studyId) {
         validatePositiveStudyId(studyId);
         Instant generatedAt = captureGeneratedAt();
-        List<StudySnapshot> studies = findStudiesInScope(studyId);
+        if (studyId != null) {
+            studyAccessService.requireCanReadStudy(studyId);
+            List<StudySnapshot> studies = findStudiesInScope(studyId);
+            return buildDashboard(
+                    generatedAt,
+                    studyId,
+                    studies,
+                    repository.aggregateCandidates(studyId),
+                    repository.aggregateParticipants(studyId, null, null),
+                    repository.aggregateVisits(studyId, generatedAt, null, null));
+        }
+
+        if (studyAccessService.isCoordinator()) {
+            List<StudySnapshot> studies = repository.findStudies(null);
+            if (studies.isEmpty()) {
+                return MonitoringDashboard.empty(generatedAt);
+            }
+            return buildDashboard(
+                    generatedAt,
+                    null,
+                    studies,
+                    repository.aggregateCandidates(null),
+                    repository.aggregateParticipants(null, null, null),
+                    repository.aggregateVisits(null, generatedAt, null, null));
+        }
+
+        List<Long> allowedStudyIds = studyAccessService.researcherStudyIds();
+        if (allowedStudyIds.isEmpty()) {
+            return MonitoringDashboard.empty(generatedAt);
+        }
+        List<StudySnapshot> studies = repository.findStudiesByIds(allowedStudyIds);
         if (studies.isEmpty()) {
             return MonitoringDashboard.empty(generatedAt);
         }
-
-        ScopedMetrics<CandidateMetrics> candidates = repository.aggregateCandidates(studyId);
-        ScopedMetrics<ParticipantMetrics> participants = repository.aggregateParticipants(studyId, null, null);
-        ScopedMetrics<VisitMetrics> visits = repository.aggregateVisits(studyId, generatedAt, null, null);
-
-        List<StudyMonitoringMetrics> studyItems = studies.stream()
-                .map(study -> new StudyMonitoringMetrics(
-                        study,
-                        candidates.byStudy().getOrDefault(study.studyId(), CandidateMetrics.zero()),
-                        participants.byStudy().getOrDefault(study.studyId(), ParticipantMetrics.zero()),
-                        visits.byStudy().getOrDefault(study.studyId(), VisitMetrics.zero())))
-                .toList();
-
-        MonitoringSummary summary = new MonitoringSummary(
-                StudyCounts.from(studies),
-                candidates.summary(),
-                participants.summary(),
-                visits.summary());
-        return new MonitoringDashboard(generatedAt, studyId, summary, studyItems);
+        return buildDashboard(
+                generatedAt,
+                null,
+                studies,
+                repository.aggregateCandidatesForStudies(allowedStudyIds),
+                repository.aggregateParticipantsForStudies(allowedStudyIds, null, null),
+                repository.aggregateVisitsForStudies(allowedStudyIds, generatedAt, null, null));
     }
 
     /**
@@ -110,6 +133,7 @@ public class MonitoringService {
                     "INVALID_REPORT_PERIOD",
                     "A data inicial do relatório não pode ser posterior à data final.");
         }
+        studyAccessService.requireCanReadStudy(studyId);
         Instant generatedAt = captureGeneratedAt();
         StudySnapshot study = findStudiesInScope(studyId).getFirst();
 
@@ -127,6 +151,29 @@ public class MonitoringService {
                 studyId, generatedAt, periodStartInclusive, periodEndExclusive).summary();
 
         return new StudyReport(generatedAt, study, startDate, endDate, candidates, participants, visits);
+    }
+
+    private MonitoringDashboard buildDashboard(
+            Instant generatedAt,
+            Long studyId,
+            List<StudySnapshot> studies,
+            ScopedMetrics<CandidateMetrics> candidates,
+            ScopedMetrics<ParticipantMetrics> participants,
+            ScopedMetrics<VisitMetrics> visits) {
+        List<StudyMonitoringMetrics> studyItems = studies.stream()
+                .map(study -> new StudyMonitoringMetrics(
+                        study,
+                        candidates.byStudy().getOrDefault(study.studyId(), CandidateMetrics.zero()),
+                        participants.byStudy().getOrDefault(study.studyId(), ParticipantMetrics.zero()),
+                        visits.byStudy().getOrDefault(study.studyId(), VisitMetrics.zero())))
+                .toList();
+
+        MonitoringSummary summary = new MonitoringSummary(
+                StudyCounts.from(studies),
+                candidates.summary(),
+                participants.summary(),
+                visits.summary());
+        return new MonitoringDashboard(generatedAt, studyId, summary, studyItems);
     }
 
     private void validatePositiveStudyId(Long studyId) {
