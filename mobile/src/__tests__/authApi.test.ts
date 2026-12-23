@@ -2,6 +2,7 @@ import { ApiError } from '../services/api/apiClient';
 import {
   activateAccountWithCode,
   changeAccountPassword,
+  getParticipantAccess,
   loginWithPassword,
   logoutSession,
 } from '../services/auth/authApi';
@@ -55,6 +56,30 @@ describe('authApi', () => {
     } else {
       process.env.EXPO_PUBLIC_API_BASE_URL = originalBaseUrl;
     }
+  });
+
+  it.each([true, false])('RF31: consulta contexto com Bearer e preserva %s', async (access) => {
+    const signal = new AbortController().signal;
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      mockResponse(200, { hasParticipantAccess: access }),
+    );
+
+    await expect(getParticipantAccess('sessao', signal)).resolves.toBe(access);
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchSpy.mock.calls[0];
+    expect(url).toBe(`${BASE_URL}/me/context`);
+    expect(init?.method).toBe('GET');
+    expect(init?.signal).toBe(signal);
+    expect(init?.body).toBeUndefined();
+    expect((init?.headers as Headers).get('Authorization')).toBe('Bearer sessao');
+  });
+
+  it('RF31: rejeita contexto sem permissão booleana', async () => {
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(mockResponse(200, { hasParticipantAccess: 'true' }));
+
+    await expect(getParticipantAccess('sessao', new AbortController().signal))
+      .rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
   });
 
   it('posts login to auth/login without duplicating the /api prefix', async () => {

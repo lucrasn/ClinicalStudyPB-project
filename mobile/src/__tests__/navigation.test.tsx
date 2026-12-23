@@ -41,6 +41,7 @@ jest.mock('../services/auth/authApi', () => ({
   activateAccountWithCode: jest.fn(),
   loginWithPassword: jest.fn(),
   changeAccountPassword: jest.fn(),
+  getParticipantAccess: jest.fn(),
   logoutSession: jest.fn(),
 }));
 
@@ -69,6 +70,7 @@ beforeEach(() => {
   api.activateAccountWithCode.mockReset();
   api.loginWithPassword.mockReset();
   api.changeAccountPassword.mockReset();
+  api.getParticipantAccess.mockReset().mockResolvedValue(true);
   api.logoutSession.mockReset();
   studiesApi.listMyStudies.mockReset();
   visitsApi.getMyVisits.mockReset();
@@ -207,6 +209,10 @@ describe('RF02/RF03 — navegação autenticada do participante', () => {
     await renderApp('/');
     await fireEvent.press(await screen.findByText('Ver estudos'));
 
+    expect(api.getParticipantAccess).toHaveBeenCalledWith(
+      'novo.token.assinatura',
+      expect.any(AbortSignal),
+    );
     expect(await screen.findByText('Meus estudos')).toBeTruthy();
     expect(studiesApi.listMyStudies).toHaveBeenCalledWith(
       'novo.token.assinatura',

@@ -20,6 +20,7 @@ jest.mock('../services/auth/authApi', () => ({
   activateAccountWithCode: jest.fn(),
   loginWithPassword: jest.fn(),
   changeAccountPassword: jest.fn(),
+  getParticipantAccess: jest.fn(),
   logoutSession: jest.fn(),
 }));
 
@@ -119,6 +120,7 @@ describe('RF02/RF03 — AuthProvider', () => {
   beforeEach(() => {
     jest.resetAllMocks();
     api.logoutSession.mockResolvedValue(undefined);
+    api.getParticipantAccess.mockResolvedValue(true);
   });
 
   afterEach(() => {
@@ -136,6 +138,72 @@ describe('RF02/RF03 — AuthProvider', () => {
 
     expect(result.current.session).toEqual(stored);
     expect(result.current.notice).toBeNull();
+    expect(storage.clear).not.toHaveBeenCalled();
+    expect(api.getParticipantAccess).toHaveBeenCalledWith(
+      stored.accessToken,
+      expect.any(AbortSignal),
+    );
+  });
+
+  it('RF31: remove a sessão mista quando o backend revoga o acesso', async () => {
+    const stored = createSession({ hasParticipantAccess: true }, { role: 'RESEARCHER' });
+    const storage = createStorage({ status: 'restored', session: stored });
+    api.getParticipantAccess.mockResolvedValue(false);
+
+    const { result } = await renderAuth(storage);
+
+    await waitFor(() => expect(result.current.status).toBe('anonymous'));
+    expect(result.current.notice?.message).toBe(AUTH_MESSAGES.forbidden);
+    expect(storage.clear).toHaveBeenCalledTimes(1);
+  });
+
+  it('RF31: preserva a sessão de participante em uma API legada', async () => {
+    const stored = createSession();
+    const storage = createStorage({ status: 'restored', session: stored });
+    api.getParticipantAccess.mockRejectedValue(new ApiError('Not found', 404));
+
+    const { result } = await renderAuth(storage);
+
+    await waitFor(() => expect(result.current.status).toBe('authenticated'));
+    expect(result.current.session).toEqual(stored);
+    expect(storage.clear).not.toHaveBeenCalled();
+  });
+
+  it('RF31: descarta a sessão quando o contexto rejeita o token', async () => {
+    const storage = createStorage({ status: 'restored', session: createSession() });
+    api.getParticipantAccess.mockRejectedValue(new ApiError('Unauthorized', 401));
+
+    const { result } = await renderAuth(storage);
+
+    await waitFor(() => expect(result.current.status).toBe('anonymous'));
+    expect(result.current.notice?.message).toBe(AUTH_MESSAGES.sessionExpired);
+    expect(storage.clear).toHaveBeenCalledTimes(1);
+  });
+
+  it('RF31: restaura a conta mista em primeiro acesso sem consultar o contexto', async () => {
+    const stored = createSession(
+      { hasParticipantAccess: true },
+      { role: 'RESEARCHER', mustChangePassword: true },
+    );
+    const storage = createStorage({ status: 'restored', session: stored });
+
+    const { result } = await renderAuth(storage);
+
+    await waitFor(() => expect(result.current.session).toEqual(stored));
+    expect(api.getParticipantAccess).not.toHaveBeenCalled();
+  });
+
+  it('RF31: restringe a sessão quando a API exige troca de senha', async () => {
+    const stored = createSession({ hasParticipantAccess: true }, { role: 'RESEARCHER' });
+    const storage = createStorage({ status: 'restored', session: stored });
+    api.getParticipantAccess.mockRejectedValue(
+      new ApiError('Troca de senha', 403, 'PASSWORD_CHANGE_REQUIRED'),
+    );
+
+    const { result } = await renderAuth(storage);
+
+    await waitFor(() => expect(result.current.session?.user.mustChangePassword).toBe(true));
+    expect(result.current.session?.hasParticipantAccess).toBe(true);
     expect(storage.clear).not.toHaveBeenCalled();
   });
 
