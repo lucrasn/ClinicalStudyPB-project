@@ -166,12 +166,12 @@ Arquivos mapeados no repositório:
 
 Arquivos mapeados no repositório:
 - **Tipos e formatação:**
-  - `mobile/src/services/visits/visitTypes.ts`: adicionar `durationMinutes?: number` e `endsAt?: string` em `ParticipantVisit`, além de `newDurationMinutes?`/`newEndsAt?` em `ParticipantRescheduleRequest`.
+  - `mobile/src/services/visits/visitTypes.ts`: adicionar `durationMinutes` e `endsAt` em `ParticipantVisit` (obrigatórios em `upcoming` e `history` no contrato RF23 após `V20`, podendo o app manter fallback defensivo apenas para versões anteriores da API), além de `newDurationMinutes?` e `newEndsAt?` em `ParticipantRescheduleRequest` (sempre presentes em conjunto com `newScheduledVisitId` e `newScheduledAt` quando `status = ACCEPTED`, e todos ausentes em `PENDING`, `DECLINED` e `CANCELLED`).
   - `mobile/src/services/protocol/protocolTypes.ts`: adicionar `durationMinutes?: number` em `PlannedVisit`.
   - `mobile/src/services/format/dateFormat.ts` e `mobile/src/services/visits/visitPresentation.ts`: formatar início, término (`endsAt`) e duração no fuso do projeto (`America/Fortaleza`) sem implementar lógica paralela de conflito no cliente (a fonte de verdade continua na API).
 - **Telas e componentes:**
-  - `mobile/src/app/visits/index.tsx` e `mobile/src/app/visits/[visitId].tsx`: exibir intervalo `início – fim` e duração da visita (com fallback seguro caso algum dado antigo/mock não traga o campo).
-  - `mobile/src/components/protocol/PlannedVisitCard.tsx` e `mobile/src/components/visits/RescheduleRequestSummary.tsx`: exibir duração prevista e, em reagendamento `ACCEPTED`, o novo horário com término/duração.
+  - `mobile/src/app/visits/index.tsx` e `mobile/src/app/visits/[visitId].tsx`: exibir intervalo `início – fim` e duração da visita em `upcoming` e `history` (com tolerância defensiva caso consuma versão pré-RF23 da API).
+  - `mobile/src/components/protocol/PlannedVisitCard.tsx` e `mobile/src/components/visits/RescheduleRequestSummary.tsx`: exibir duração prevista e, em reagendamento `ACCEPTED`, o novo intervalo (`newScheduledAt` – `newEndsAt`, `newDurationMinutes`) correspondente à nova visita em `upcoming`, sem confundir com a duração anterior da visita cancelada em `history`.
 
 ---
 
@@ -201,7 +201,8 @@ Arquivos mapeados no repositório:
 | **CT-RF23-09** | Reagendamento `ACCEPTED` deslocando a visita sobre seu próprio horário antigo (`09:00–10:00` → `09:30–10:30`) | 2, 3 | `200`; visita original passa a `CANCELLED` e nova visita `09:30–10:30` é criada atomicamente. |
 | **CT-RF23-10** | Virada de meia-noite no `endDate` (`23:00` + `60 min` vs `23:30` + `60 min` em `America/Fortaleza`) | 2, 5 | `23:00–00:00` retorna `201`; `23:30–00:30` retorna `400 VISIT_DATE_OUTSIDE_STUDY_PERIOD`. |
 | **CT-RF23-11** | Concorrência real: duas threads agendando horários sobrepostos simultaneamente para a mesma participação | 5 | Exatamente uma recebe `201` e a outra recebe `409 VISIT_TIME_CONFLICT`; apenas 1 registro sobreposto persiste. |
-| **CT-RF23-12** | Migração `V20` e edição posterior da duração no protocolo | 6 | Visitas legadas recebem `durationMinutes=60` e `endsAt` consistente; editar `PlannedVisit.durationMinutes` não altera visitas já agendadas; `/api/me/visits` exibe início, fim e duração no app. |
+| **CT-RF23-12** | Migração `V20` e edição posterior da duração no protocolo | 6 | Visitas legadas recebem `durationMinutes=60` e `endsAt` consistente em `upcoming` e `history`; editar `PlannedVisit.durationMinutes` não altera visitas já agendadas. |
+| **CT-RF23-13** | Visão do participante em `GET /api/me/visits` após reagendamento `ACCEPTED` com mudança de duração (`60 min` → `90 min`) | 1, 2, 6 | Visita original cancelada aparece em `history` com `durationMinutes=60`, `endsAt` original e `rescheduleRequest` (`status=ACCEPTED`) trazendo juntos `newScheduledVisitId`, `newScheduledAt`, `newDurationMinutes=90` e `newEndsAt` da nova visita; nova visita vigente aparece em `upcoming` com `durationMinutes=90` e mesmo `endsAt`. Em `PENDING`, `DECLINED` e `CANCELLED`, os quatro campos `new*` ficam ausentes. |
 
 ---
 
