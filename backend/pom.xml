@@ -146,6 +146,10 @@
                                         <include>*MonitoringMetricsRepository</include>
                                         <include>*PatientService</include>
                                         <include>*PatientQueryRepository</include>
+                                        <include>*StudyMembershipService</include>
+                                        <include>*StudyMembershipSyncService</include>
+                                        <include>*StudyAccessService</include>
+                                        <include>*AuthContextService</include>
                                     </includes>
                                     <limits>
                                         <limit>
@@ -166,6 +170,7 @@
                                         <include>*results*</include>
                                         <include>*monitoring*</include>
                                         <include>*patients*</include>
+                                        <include>*memberships*</include>
                                     </includes>
                                     <limits>
                                         <limit>
