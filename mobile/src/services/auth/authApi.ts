@@ -1,5 +1,6 @@
 import { apiRequest } from '../api/apiClient';
 import { bearerHeader } from '../api/authorization';
+import { AuthFlowError } from './authErrors';
 import type {
   ActivationRequest,
   LoginRequest,
@@ -8,6 +9,23 @@ import type {
 } from './authTypes';
 
 // A URL base configurada já termina em `/api`; os caminhos são relativos a ela.
+
+/** Consulta a permissão atual da conta autenticada nas rotas de participante. */
+export async function getParticipantAccess(
+  accessToken: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const context = await apiRequest<{ hasParticipantAccess?: unknown } | null>(
+    'me/context',
+    { method: 'GET', headers: bearerHeader(accessToken), signal },
+  );
+
+  if (typeof context?.hasParticipantAccess !== 'boolean') {
+    throw new AuthFlowError('INVALID_RESPONSE');
+  }
+
+  return context.hasParticipantAccess;
+}
 
 /**
  * Autentica uma conta ativa com e-mail e senha.

@@ -524,6 +524,7 @@ describe('RF02/RF03 — telas de autenticação, troca de senha e sessão expira
   it('RF02: valida formulário e trata erros de API na troca de senha de conta ativa (CURRENT_PASSWORD_INVALID, PASSWORD_POLICY, 401) e permite voltar', async () => {
     storeSession({ accessToken: 'jwt.ativo.1' });
     fetchSpy
+      .mockResolvedValueOnce(mockHttpResponse(200, { hasParticipantAccess: true }))
       .mockResolvedValueOnce(
         mockHttpResponse(
           400,
@@ -558,7 +559,7 @@ describe('RF02/RF03 — telas de autenticação, troca de senha e sessão expira
     ).toBeTruthy();
     expect(screen.getByText(PASSWORD_MESSAGES.newRequired)).toBeTruthy();
     expect(screen.getByText(PASSWORD_MESSAGES.confirmRequired)).toBeTruthy();
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(fetchSpy.mock.calls.map(([url]) => url)).toEqual([`${BASE_URL}/me/context`]);
 
     await fireEvent.changeText(screen.getByLabelText('Senha atual'), 'Errada1');
     await fireEvent.changeText(
@@ -602,13 +603,15 @@ describe('RF02/RF03 — telas de autenticação, troca de senha e sessão expira
 
   it('RF02: encerra sessão com aviso no login quando GET /api/me/studies retorna 401 e limpa aviso ao digitar', async () => {
     storeSession();
-    fetchSpy.mockResolvedValueOnce(
-      mockHttpResponse(
-        401,
-        { code: 'UNAUTHORIZED', detail: 'Token expirado no servidor.' },
-        'application/problem+json',
-      ),
-    );
+    fetchSpy
+      .mockResolvedValueOnce(mockHttpResponse(200, { hasParticipantAccess: true }))
+      .mockResolvedValueOnce(
+        mockHttpResponse(
+          401,
+          { code: 'UNAUTHORIZED', detail: 'Token expirado no servidor.' },
+          'application/problem+json',
+        ),
+      );
 
     await renderApp('/');
     expect(await screen.findByText(/Olá, Raffael!/)).toBeTruthy();
@@ -619,6 +622,10 @@ describe('RF02/RF03 — telas de autenticação, troca de senha e sessão expira
     await waitFor(() => expect(screen).toHavePathname('/login'));
     expect(screen.queryByText(/Token expirado no servidor/)).toBeNull();
     expect(storedValue).toBeNull();
+    expect(fetchSpy.mock.calls.map(([url]) => url)).toEqual([
+      `${BASE_URL}/me/context`,
+      `${BASE_URL}/me/studies`,
+    ]);
 
     await fireEvent.changeText(
       screen.getByLabelText('E-mail institucional'),

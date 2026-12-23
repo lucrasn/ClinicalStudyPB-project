@@ -16,6 +16,7 @@ import {
 import {
   activateAccountWithCode,
   changeAccountPassword,
+  getParticipantAccess,
   loginWithPassword,
   logoutSession,
 } from '../services/auth/authApi';
@@ -78,6 +79,8 @@ const INITIAL_STATE: AuthState = {
   persistenceWarning: null,
 };
 
+const RESTORE_CONTEXT_TIMEOUT_MS = 5000;
+
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 async function readStoredSession(
@@ -128,6 +131,43 @@ function canAccessParticipantApp(session: AuthSession): boolean {
   return session.hasParticipantAccess ?? (session.user.role === 'PARTICIPANT');
 }
 
+async function checkRestoredAccess(
+  session: AuthSession,
+  controller: AbortController,
+): Promise<'allowed' | 'forbidden' | 'expired' | 'restricted' | 'invalid'> {
+  if (!canAccessParticipantApp(session)) {
+    return 'forbidden';
+  }
+  if (session.user.mustChangePassword) {
+    return 'allowed';
+  }
+
+  const timeout = setTimeout(() => controller.abort(), RESTORE_CONTEXT_TIMEOUT_MS);
+  try {
+    return await getParticipantAccess(session.accessToken, controller.signal)
+      ? 'allowed'
+      : 'forbidden';
+  } catch (error) {
+    if (error instanceof AuthFlowError && error.code === 'INVALID_RESPONSE') {
+      return 'invalid';
+    }
+    switch (classifyAuthenticatedFailure(error)) {
+      case 'unauthorized':
+        return 'expired';
+      case 'forbidden':
+        return 'forbidden';
+      case 'password-change-required':
+        return 'restricted';
+      case 'failure':
+        // Uma falha transitória ou API legada não revoga uma sessão válida.
+        // O backend continua aplicando o escopo em cada operação de /api/me.
+        return 'allowed';
+    }
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 interface AuthProviderProps {
   storage: SessionStorage;
 }
@@ -153,51 +193,56 @@ export function AuthProvider({
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
+    const generation = generationRef.current;
+    const isCurrent = () => active && generationRef.current === generation;
 
     async function restore(): Promise<void> {
       const result = await readStoredSession(storage);
-      if (!active) {
+      if (!isCurrent()) {
         return;
       }
 
       persistedRef.current = false;
 
       if (result.status === 'restored') {
-        const restored = result.session;
-
+        let restored = result.session;
+        let access = isSessionExpired(restored)
+          ? 'expired' as const
+          : await checkRestoredAccess(restored, controller);
+        if (!isCurrent()) {
+          return;
+        }
         if (isSessionExpired(restored)) {
-          persistedRef.current = false;
-          await clearStoredSession(storage);
-          if (!active) {
+          access = 'expired';
+        }
+
+        if (access === 'expired' || access === 'forbidden' || access === 'invalid') {
+          if (access !== 'invalid') {
+            await clearStoredSession(storage);
+          }
+          if (!isCurrent()) {
             return;
           }
           sessionRef.current = null;
           setState({
             status: 'anonymous',
             session: null,
-            notice: {
-              tone: 'warning',
-              message: AUTH_MESSAGES.sessionExpired,
-            },
+            notice: access === 'forbidden'
+              ? { tone: 'error', message: AUTH_MESSAGES.forbidden }
+              : {
+                  tone: 'warning',
+                  message: access === 'expired'
+                    ? AUTH_MESSAGES.sessionExpired
+                    : AUTH_MESSAGES.sessionRestoreFailed,
+                },
             persistenceWarning: null,
           });
           return;
         }
 
-        if (!canAccessParticipantApp(restored)) {
-          persistedRef.current = false;
-          await clearStoredSession(storage);
-          if (!active) {
-            return;
-          }
-          sessionRef.current = null;
-          setState({
-            status: 'anonymous',
-            session: null,
-            notice: { tone: 'error', message: AUTH_MESSAGES.forbidden },
-            persistenceWarning: null,
-          });
-          return;
+        if (access === 'restricted') {
+          restored = withPasswordChangeRequired(restored);
         }
 
         persistedRef.current = true;
@@ -232,6 +277,7 @@ export function AuthProvider({
 
     return () => {
       active = false;
+      controller.abort();
     };
   }, [storage]);
 
