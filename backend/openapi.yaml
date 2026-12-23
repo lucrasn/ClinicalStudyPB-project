@@ -2850,7 +2850,8 @@ paths:
         de todos os seus estudos como participante (inclusive de participação
         retirada). Cada visita inclui a lista de atividades previstas na ordem
         do protocolo (`[]` quando não houver), além de durationMinutes e endsAt
-        (RF23) para exibição de início, término e duração no aplicativo.
+        sempre preenchidos (RF23, inclusive em visitas legadas via backfill V20)
+        para exibição de início, término e duração em upcoming e history.
         - upcoming: visitas SCHEDULED, aguardando desfecho, por scheduledAt
           crescente (a mais próxima primeiro). Inclui visita cuja data já passou
           e que ainda não teve o desfecho registrado.
@@ -2860,10 +2861,14 @@ paths:
         quando a conta não tem visita. Visitas SCHEDULED podem incluir
         presenceConfirmedAt quando a presença prevista já foi confirmada (sem
         alterar status) e rescheduleRequest com a solicitação de reagendamento
-        mais recente da visita (RF19). Observações da equipe sobre visitas
-        realizadas ou ausências não são expostas; em CANCELLED, a justificativa
-        vem em cancellationReason (e eventual recusa ou aceite de reagendamento
-        aparece em rescheduleRequest).
+        mais recente da visita (RF19). Quando rescheduleRequest estiver em
+        status=ACCEPTED, newScheduledVisitId, newScheduledAt,
+        newDurationMinutes e newEndsAt vêm sempre juntos apontando para o
+        intervalo da nova visita criada em upcoming; nos demais estados
+        (PENDING, DECLINED e CANCELLED), esses quatro campos ficam ausentes.
+        Observações da equipe sobre visitas realizadas ou ausências não são
+        expostas; em CANCELLED, a justificativa vem em cancellationReason (e
+        eventual recusa ou aceite de reagendamento aparece em rescheduleRequest).
       security:
         - bearerAuth: []
       responses:
@@ -2891,6 +2896,21 @@ paths:
                         name: Aferição clínica
                         description: Acompanhamento dos sinais vitais
                         position: 1
+                  - id: 18
+                    studyId: 1
+                    studyTitle: Acompanhamento de hipertensão
+                    participantId: 4
+                    plannedVisitId: 2
+                    plannedVisitName: Avaliação inicial
+                    scheduledAt: '2027-03-17T17:00:00Z'
+                    durationMinutes: 90
+                    endsAt: '2027-03-17T18:30:00Z'
+                    status: SCHEDULED
+                    activities:
+                      - id: 21
+                        name: Coleta inicial
+                        description: Registro de acompanhamento previsto
+                        position: 1
                 history:
                   - id: 12
                     studyId: 1
@@ -2903,7 +2923,20 @@ paths:
                     endsAt: '2027-02-01T13:00:00Z'
                     status: CANCELLED
                     outcomeAt: '2027-01-20T13:00:00Z'
-                    cancellationReason: Participante pediu para remarcar
+                    cancellationReason: Cancelada por reagendamento aceito
+                    rescheduleRequest:
+                      id: 7
+                      visitId: 12
+                      status: ACCEPTED
+                      reason: Tenho exame em outra cidade na mesma manhã
+                      suggestedScheduledAt: '2027-03-17T17:00:00Z'
+                      createdAt: '2027-01-19T15:10:00Z'
+                      decidedAt: '2027-01-20T13:00:00Z'
+                      decisionNote: Horário e duração ajustados conforme disponibilidade do ambulatório
+                      newScheduledVisitId: 18
+                      newScheduledAt: '2027-03-17T17:00:00Z'
+                      newDurationMinutes: 90
+                      newEndsAt: '2027-03-17T18:30:00Z'
                     activities: []
         '401':
           $ref: '#/components/responses/Unauthorized'
@@ -4569,9 +4602,13 @@ components:
             $ref: '#/components/schemas/PlannedVisit'
     ParticipantVisit:
       type: object
-      description: Visita agendada da conta autenticada (RF18)
+      description: |
+        Visita agendada da conta autenticada (RF18, RF23). No contrato RF23,
+        durationMinutes e endsAt são obrigatórios tanto em upcoming quanto em
+        history (visitas legadas recebem backfill na V20); clientes podem manter
+        tolerância defensiva apenas ao consumir versões anteriores da API.
       required: [id, studyId, studyTitle, participantId, plannedVisitId, plannedVisitName,
-                 scheduledAt, status, activities]
+                 scheduledAt, durationMinutes, endsAt, status, activities]
       properties:
         id:
           type: integer
@@ -5098,7 +5135,12 @@ components:
             e cair dentro do período do estudo no fuso America/Fortaleza.
     ParticipantRescheduleRequest:
       type: object
-      description: Visão do participante sobre a solicitação de reagendamento de uma visita (RF19)
+      description: |
+        Visão do participante sobre a solicitação de reagendamento de uma visita
+        (RF19, RF23). Os campos do novo agendamento (newScheduledVisitId,
+        newScheduledAt, newDurationMinutes e newEndsAt) são retornados sempre em
+        conjunto quando status=ACCEPTED e ficam todos ausentes em PENDING,
+        DECLINED e CANCELLED.
       required: [id, visitId, status, reason, createdAt]
       properties:
         id:
@@ -5138,24 +5180,24 @@ components:
           type: integer
           format: int64
           readOnly: true
-          description: Identificador da nova visita SCHEDULED criada; presente só quando status=ACCEPTED
+          description: Identificador da nova visita SCHEDULED criada; presente junto com newScheduledAt, newDurationMinutes e newEndsAt somente em status=ACCEPTED (ausente nos demais estados)
         newScheduledAt:
           type: string
           format: date-time
           readOnly: true
-          description: Data e hora da nova visita criada; presente só quando status=ACCEPTED
+          description: Data e hora da nova visita criada; presente junto com newScheduledVisitId, newDurationMinutes e newEndsAt somente em status=ACCEPTED (ausente nos demais estados)
         newDurationMinutes:
           type: integer
           format: int32
           minimum: 1
           maximum: 1440
           readOnly: true
-          description: Duração em minutos da nova visita criada (RF23); presente só quando status=ACCEPTED
+          description: Duração em minutos da nova visita criada (RF23); presente junto com newScheduledVisitId, newScheduledAt e newEndsAt somente em status=ACCEPTED (ausente nos demais estados)
         newEndsAt:
           type: string
           format: date-time
           readOnly: true
-          description: Instante de término da nova visita criada em UTC (RF23); presente só quando status=ACCEPTED
+          description: Instante de término da nova visita criada em UTC (RF23); presente junto com newScheduledVisitId, newScheduledAt e newDurationMinutes somente em status=ACCEPTED (ausente nos demais estados)
     VisitRescheduleRequestSummary:
       type: object
       description: Resumo da solicitação de reagendamento mais recente vinculada a uma ScheduledVisit (RF19)
