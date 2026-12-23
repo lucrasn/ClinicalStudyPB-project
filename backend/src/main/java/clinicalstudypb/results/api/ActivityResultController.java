@@ -31,7 +31,7 @@ public class ActivityResultController {
 
     /** Consulta atividades e resultados de uma visita. */
     @GetMapping
-    @PreAuthorize("hasAnyRole('RESEARCHER', 'COORDINATOR')")
+    @PreAuthorize("@studyAccess.canReadStudy(#studyId)")
     @Operation(summary = "Consulta resultados de atividades (RF14)")
     public VisitResultsResponse get(@PathVariable Long studyId,
                                     @PathVariable Long participantId,
@@ -41,7 +41,7 @@ public class ActivityResultController {
 
     /** Registra ou substitui o resultado de uma atividade. */
     @PutMapping("/{activityId}")
-    @PreAuthorize("hasRole('RESEARCHER')")
+    @PreAuthorize("@studyAccess.hasResearcherAccess()")
     @Operation(summary = "Registra resultado de atividade (RF14)")
     public ResponseEntity<ActivityResultResponse> put(@PathVariable Long studyId,
                                                        @PathVariable Long participantId,

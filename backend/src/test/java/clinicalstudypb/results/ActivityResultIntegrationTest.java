@@ -109,7 +109,7 @@ class ActivityResultIntegrationTest extends IntegrationTestSupport {
         updateVisitStatus(visitId, visitStatus);
 
         mockMvc.perform(get(RESULTS, studyId, participantId, visitId)
-                        .header(HttpHeaders.AUTHORIZATION, bearer(otherResearcherToken)))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(researcherToken)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value(visitStatus.name()))
                 .andExpect(jsonPath("$.activities[0].activityId").value(firstActivityId))
@@ -126,6 +126,10 @@ class ActivityResultIntegrationTest extends IntegrationTestSupport {
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(get(RESULTS, studyId, participantId, visitId)
                         .header(HttpHeaders.AUTHORIZATION, bearer(adminToken)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(get(RESULTS, studyId, participantId, visitId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(otherResearcherToken)))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
         mockMvc.perform(get(RESULTS, studyId, participantId, visitId)

@@ -47,7 +47,7 @@ public class StudyController {
      * @return estudos encontrados
      */
     @GetMapping
-    @PreAuthorize("hasAnyRole('RESEARCHER', 'COORDINATOR')")
+    @PreAuthorize("@studyAccess.canAccessResearchEndpoints()")
     public List<StudyResponse> listStudies() {
         return studyService.listStudies().stream()
                 .map(StudyResponse::from)
@@ -61,7 +61,7 @@ public class StudyController {
      * @return estudo encontrado
      */
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('RESEARCHER', 'COORDINATOR')")
+    @PreAuthorize("@studyAccess.canReadStudy(#id)")
     public ResponseEntity<StudyResponse> getStudy(@PathVariable Long id) {
         var study = studyService.getStudy(id);
         return ResponseEntity.ok().eTag(String.valueOf(study.getVersion()))
@@ -97,7 +97,7 @@ public class StudyController {
      * @return estudo atualizado
      */
     @PutMapping("/{id}")
-    @PreAuthorize("hasRole('RESEARCHER')")
+    @PreAuthorize("@studyAccess.hasResearcherAccess()")
     public StudyResponse updateStudy(@PathVariable Long id, @Valid @RequestBody StudyRequest request) {
         return StudyResponse.from(studyService.updateStudy(
                 id,
@@ -118,7 +118,7 @@ public class StudyController {
      * @return estudo com o novo estado
      */
     @PatchMapping("/{id}/status")
-    @PreAuthorize("hasRole('RESEARCHER')")
+    @PreAuthorize("@studyAccess.hasResearcherAccess()")
     public StudyResponse advanceStatus(@PathVariable Long id,
                                        @Valid @RequestBody StudyStatusChangeRequest request) {
         return StudyResponse.from(studyService.advanceStatus(
@@ -132,7 +132,7 @@ public class StudyController {
      * @return mudanças ordenadas
      */
     @GetMapping("/{id}/status-history")
-    @PreAuthorize("hasAnyRole('RESEARCHER', 'COORDINATOR')")
+    @PreAuthorize("@studyAccess.canReadStudy(#id)")
     public List<StudyStatusHistoryResponse> listStatusHistory(@PathVariable Long id) {
         return studyService.listStatusHistory(id).stream()
                 .map(StudyStatusHistoryResponse::from).toList();

@@ -13,6 +13,8 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -83,13 +85,25 @@ public class MonitoringMetricsRepository {
      * @return lista ordenada de estudos encontrados
      */
     public List<StudySnapshot> findStudies(Long studyId) {
+        return findStudiesByIds(singleOrAll(studyId));
+    }
+
+    /**
+     * Lista os metadados dos estudos pertencentes ao conjunto informado em ordem crescente de ID.
+     *
+     * @param studyIds identificadores visíveis no escopo, ou {@code null} para todos os estudos
+     * @return lista ordenada de estudos encontrados
+     */
+    public List<StudySnapshot> findStudiesByIds(Collection<Long> studyIds) {
+        if (studyIds != null && studyIds.isEmpty()) {
+            return List.of();
+        }
         StringBuilder sql = new StringBuilder(
                 "SELECT id, title, status, start_date, end_date, participant_limit FROM studies");
+        List<String> predicates = new ArrayList<>();
         List<Object> params = new ArrayList<>();
-        if (studyId != null) {
-            sql.append(" WHERE id = ?");
-            params.add(studyId);
-        }
+        appendStudyScope("id", studyIds, predicates, params);
+        appendWhere(sql, predicates);
         sql.append(" ORDER BY id ASC");
         return jdbc.query(sql.toString(), (rs, rowNum) -> new StudySnapshot(
                 rs.getLong("id"),
@@ -108,26 +122,43 @@ public class MonitoringMetricsRepository {
      * @return métricas consolidadas no escopo e detalhamento por estudo
      */
     public ScopedMetrics<CandidateMetrics> aggregateCandidates(Long studyId) {
+        return aggregateCandidatesForStudies(singleOrAll(studyId));
+    }
+
+    /**
+     * Agrega as candidaturas para o conjunto de estudos informado preservando {@code distinctPeople}.
+     *
+     * @param studyIds identificadores visíveis no escopo, ou {@code null} para todos os estudos
+     * @return métricas consolidadas no escopo e detalhamento por estudo
+     */
+    public ScopedMetrics<CandidateMetrics> aggregateCandidatesForStudies(Collection<Long> studyIds) {
+        if (studyIds != null && studyIds.isEmpty()) {
+            return new ScopedMetrics<>(CandidateMetrics.zero(), Map.of());
+        }
+        boolean singleStudy = studyIds != null && studyIds.size() == 1;
         StringBuilder sql = new StringBuilder(CANDIDATE_STATES_CTE);
+        List<String> predicates = new ArrayList<>();
         List<Object> params = new ArrayList<>();
-        if (studyId != null) {
-            sql.append(" WHERE c.study_id = ?\n");
-            params.add(studyId);
+        appendStudyScope("c.study_id", studyIds, predicates, params);
+        appendWhere(sql, predicates);
+        if (!predicates.isEmpty()) {
+            sql.append('\n');
         }
         sql.append(")\nSELECT ");
-        if (studyId == null) {
+        if (!singleStudy) {
             sql.append("study_id, GROUPING(study_id) AS is_summary,\n");
         }
         sql.append(CANDIDATE_AGGREGATES).append("FROM candidate_states");
-        if (studyId == null) {
+        if (!singleStudy) {
             sql.append("\nGROUP BY GROUPING SETS ((study_id), ())");
         }
 
-        if (studyId != null) {
+        if (singleStudy) {
+            Long singleId = studyIds.iterator().next();
             CandidateMetrics metrics = jdbc.queryForObject(
                     sql.toString(), (rs, rowNum) -> mapCandidateMetrics(rs), params.toArray());
             CandidateMetrics resolved = metrics != null ? metrics : CandidateMetrics.zero();
-            return new ScopedMetrics<>(resolved, Map.of(studyId, resolved));
+            return new ScopedMetrics<>(resolved, Map.of(singleId, resolved));
         }
 
         MetricsAccumulator<CandidateMetrics> accumulator = new MetricsAccumulator<>(CandidateMetrics.zero());
@@ -154,8 +185,28 @@ public class MonitoringMetricsRepository {
             Long studyId,
             Instant includedFromInclusive,
             Instant includedToExclusive) {
+        return aggregateParticipantsForStudies(
+                singleOrAll(studyId), includedFromInclusive, includedToExclusive);
+    }
+
+    /**
+     * Agrega os participantes incluídos para o conjunto de estudos e janela opcional informados.
+     *
+     * @param studyIds identificadores visíveis no escopo, ou {@code null} para todos os estudos
+     * @param includedFromInclusive limite inferior inclusivo de {@code included_at}, ou {@code null}
+     * @param includedToExclusive limite superior exclusivo de {@code included_at}, ou {@code null}
+     * @return métricas consolidadas no escopo e detalhamento por estudo
+     */
+    public ScopedMetrics<ParticipantMetrics> aggregateParticipantsForStudies(
+            Collection<Long> studyIds,
+            Instant includedFromInclusive,
+            Instant includedToExclusive) {
+        if (studyIds != null && studyIds.isEmpty()) {
+            return new ScopedMetrics<>(ParticipantMetrics.zero(), Map.of());
+        }
+        boolean singleStudy = studyIds != null && studyIds.size() == 1;
         StringBuilder sql = new StringBuilder("SELECT ");
-        if (studyId == null) {
+        if (!singleStudy) {
             sql.append("p.study_id, GROUPING(p.study_id) AS is_summary, ");
         }
         sql.append("""
@@ -169,10 +220,7 @@ public class MonitoringMetricsRepository {
 
         List<String> predicates = new ArrayList<>();
         List<Object> params = new ArrayList<>();
-        if (studyId != null) {
-            predicates.add("p.study_id = ?");
-            params.add(studyId);
-        }
+        appendStudyScope("p.study_id", studyIds, predicates, params);
         if (includedFromInclusive != null) {
             predicates.add("p.included_at >= ?");
             params.add(Timestamp.from(includedFromInclusive));
@@ -183,11 +231,12 @@ public class MonitoringMetricsRepository {
         }
         appendWhere(sql, predicates);
 
-        if (studyId != null) {
+        if (singleStudy) {
+            Long singleId = studyIds.iterator().next();
             ParticipantMetrics metrics = jdbc.queryForObject(
                     sql.toString(), (rs, rowNum) -> mapParticipantMetrics(rs), params.toArray());
             ParticipantMetrics resolved = metrics != null ? metrics : ParticipantMetrics.zero();
-            return new ScopedMetrics<>(resolved, Map.of(studyId, resolved));
+            return new ScopedMetrics<>(resolved, Map.of(singleId, resolved));
         }
 
         sql.append("\nGROUP BY GROUPING SETS ((p.study_id), ())");
@@ -217,8 +266,30 @@ public class MonitoringMetricsRepository {
             Instant generatedAt,
             Instant scheduledFromInclusive,
             Instant scheduledToExclusive) {
+        return aggregateVisitsForStudies(
+                singleOrAll(studyId), generatedAt, scheduledFromInclusive, scheduledToExclusive);
+    }
+
+    /**
+     * Agrega as visitas agendadas para o conjunto de estudos e janela opcional informados.
+     *
+     * @param studyIds identificadores visíveis no escopo, ou {@code null} para todos os estudos
+     * @param generatedAt instante de referência para classificar pendências vencidas ({@code scheduled_at <= ?})
+     * @param scheduledFromInclusive limite inferior inclusivo de {@code scheduled_at}, ou {@code null}
+     * @param scheduledToExclusive limite superior exclusivo de {@code scheduled_at}, ou {@code null}
+     * @return métricas consolidadas no escopo e detalhamento por estudo
+     */
+    public ScopedMetrics<VisitMetrics> aggregateVisitsForStudies(
+            Collection<Long> studyIds,
+            Instant generatedAt,
+            Instant scheduledFromInclusive,
+            Instant scheduledToExclusive) {
+        if (studyIds != null && studyIds.isEmpty()) {
+            return new ScopedMetrics<>(VisitMetrics.zero(), Map.of());
+        }
+        boolean singleStudy = studyIds != null && studyIds.size() == 1;
         StringBuilder sql = new StringBuilder("SELECT ");
-        if (studyId == null) {
+        if (!singleStudy) {
             sql.append("v.study_id, GROUPING(v.study_id) AS is_summary, ");
         }
         sql.append("""
@@ -234,10 +305,7 @@ public class MonitoringMetricsRepository {
         List<Object> params = new ArrayList<>();
         params.add(Timestamp.from(generatedAt));
         List<String> predicates = new ArrayList<>();
-        if (studyId != null) {
-            predicates.add("v.study_id = ?");
-            params.add(studyId);
-        }
+        appendStudyScope("v.study_id", studyIds, predicates, params);
         if (scheduledFromInclusive != null) {
             predicates.add("v.scheduled_at >= ?");
             params.add(Timestamp.from(scheduledFromInclusive));
@@ -248,11 +316,12 @@ public class MonitoringMetricsRepository {
         }
         appendWhere(sql, predicates);
 
-        if (studyId != null) {
+        if (singleStudy) {
+            Long singleId = studyIds.iterator().next();
             VisitMetrics metrics = jdbc.queryForObject(
                     sql.toString(), (rs, rowNum) -> mapVisitMetrics(rs), params.toArray());
             VisitMetrics resolved = metrics != null ? metrics : VisitMetrics.zero();
-            return new ScopedMetrics<>(resolved, Map.of(studyId, resolved));
+            return new ScopedMetrics<>(resolved, Map.of(singleId, resolved));
         }
 
         sql.append("\nGROUP BY GROUPING SETS ((v.study_id), ())");
@@ -266,6 +335,25 @@ public class MonitoringMetricsRepository {
             }
         }, params.toArray());
         return accumulator.build();
+    }
+
+    private static Collection<Long> singleOrAll(Long studyId) {
+        return studyId == null ? null : List.of(studyId);
+    }
+
+    private static void appendStudyScope(
+            String column, Collection<Long> studyIds, List<String> predicates, List<Object> params) {
+        if (studyIds == null) {
+            return;
+        }
+        if (studyIds.size() == 1) {
+            predicates.add(column + " = ?");
+            params.add(studyIds.iterator().next());
+            return;
+        }
+        String placeholders = String.join(", ", Collections.nCopies(studyIds.size(), "?"));
+        predicates.add(column + " IN (" + placeholders + ")");
+        params.addAll(studyIds);
     }
 
     private static void appendWhere(StringBuilder sql, List<String> predicates) {

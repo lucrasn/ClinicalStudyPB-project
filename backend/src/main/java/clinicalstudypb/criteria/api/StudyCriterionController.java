@@ -51,7 +51,7 @@ public class StudyCriterionController {
      * @return critérios do estudo
      */
     @GetMapping
-    @PreAuthorize("hasAnyRole('RESEARCHER', 'COORDINATOR')")
+    @PreAuthorize("@studyAccess.canReadStudy(#studyId)")
     @Operation(summary = "Lista critérios de inclusão e exclusão",
             security = @SecurityRequirement(name = "bearerAuth"),
             responses = {
@@ -74,7 +74,7 @@ public class StudyCriterionController {
      * @return critério criado e sua localização
      */
     @PostMapping
-    @PreAuthorize("hasRole('RESEARCHER')")
+    @PreAuthorize("@studyAccess.hasResearcherAccess()")
     @Operation(summary = "Define um critério do estudo",
             security = @SecurityRequirement(name = "bearerAuth"),
             responses = {
@@ -102,7 +102,7 @@ public class StudyCriterionController {
      * @return critério encontrado
      */
     @GetMapping("/{criterionId}")
-    @PreAuthorize("hasAnyRole('RESEARCHER', 'COORDINATOR')")
+    @PreAuthorize("@studyAccess.canReadStudy(#studyId)")
     @Operation(summary = "Consulta um critério do estudo",
             security = @SecurityRequirement(name = "bearerAuth"),
             responses = {

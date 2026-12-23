@@ -45,7 +45,7 @@ public class ParticipantHistoryController {
      * @return histórico do participante
      */
     @GetMapping
-    @PreAuthorize("hasAnyRole('RESEARCHER', 'COORDINATOR')")
+    @PreAuthorize("@studyAccess.canReadStudy(#studyId)")
     @Operation(summary = "Consulta o histórico do participante (RF15, T21.1)",
             description = "Somente leitura. RESEARCHER ou COORDINATOR. Visitas em ordem de scheduledAt, "
                     + "cada uma com desfecho e resultados; sem visitas, visits=[].",

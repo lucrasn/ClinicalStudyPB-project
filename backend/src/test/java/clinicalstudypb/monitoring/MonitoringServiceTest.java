@@ -4,10 +4,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import clinicalstudypb.memberships.application.StudyAccessService;
 import clinicalstudypb.monitoring.api.MonitoringDashboardResponse;
 import clinicalstudypb.monitoring.api.MonitoringSummaryResponse;
 import clinicalstudypb.monitoring.application.MonitoringService;
@@ -37,6 +40,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.access.AccessDeniedException;
 
 /** Verifica as regras de orquestração e consolidação de métricas do painel (RF21, T30.2). */
 @ExtendWith(MockitoExtension.class)
@@ -47,12 +51,16 @@ class MonitoringServiceTest {
     @Mock
     private MonitoringMetricsRepository repository;
 
+    @Mock
+    private StudyAccessService studyAccessService;
+
     private MonitoringService service;
 
     @BeforeEach
     void setUp() {
         Clock fixedClock = Clock.fixed(Instant.parse("2026-11-29T15:00:00.123456789Z"), ZoneOffset.UTC);
-        service = new MonitoringService(repository, fixedClock);
+        service = new MonitoringService(repository, studyAccessService, fixedClock);
+        lenient().when(studyAccessService.isCoordinator()).thenReturn(true);
     }
 
     @Test
@@ -311,6 +319,39 @@ class MonitoringServiceTest {
         assertThrows(ResourceNotFoundException.class, () -> service.getStudyReport(88L, null, null));
         verify(repository).findStudies(88L);
         verifyNoMoreInteractions(repository);
+    }
+
+    @Test
+    void researcherDashboardFiltersByAllowedStudiesAndEnforcesStudyReadAccess() {
+        when(studyAccessService.isCoordinator()).thenReturn(false);
+        when(studyAccessService.researcherStudyIds()).thenReturn(List.of());
+
+        MonitoringDashboard empty = service.getDashboard(null);
+        assertTrue(empty.studies().isEmpty());
+        verifyNoMoreInteractions(repository);
+
+        List<Long> allowedIds = List.of(1L, 3L);
+        when(studyAccessService.researcherStudyIds()).thenReturn(allowedIds);
+        when(repository.findStudiesByIds(allowedIds)).thenReturn(List.of());
+        assertTrue(service.getDashboard(null).studies().isEmpty());
+
+        StudySnapshot study1 = snapshot(1L, StudyStatus.EXECUTION);
+        StudySnapshot study3 = snapshot(3L, StudyStatus.RECRUITMENT);
+        when(repository.findStudiesByIds(allowedIds)).thenReturn(List.of(study1, study3));
+        when(repository.aggregateCandidatesForStudies(allowedIds))
+                .thenReturn(new ScopedMetrics<>(CandidateMetrics.zero(), Map.of()));
+        when(repository.aggregateParticipantsForStudies(allowedIds, null, null))
+                .thenReturn(new ScopedMetrics<>(ParticipantMetrics.zero(), Map.of()));
+        when(repository.aggregateVisitsForStudies(allowedIds, GENERATED_AT, null, null))
+                .thenReturn(new ScopedMetrics<>(VisitMetrics.zero(), Map.of()));
+
+        MonitoringDashboard scoped = service.getDashboard(null);
+        assertEquals(2L, scoped.summary().studies().total());
+        assertEquals(2, scoped.studies().size());
+
+        doThrow(new AccessDeniedException("Sem permissão")).when(studyAccessService).requireCanReadStudy(9L);
+        assertThrows(AccessDeniedException.class, () -> service.getDashboard(9L));
+        assertThrows(AccessDeniedException.class, () -> service.getStudyReport(9L, null, null));
     }
 
     private static StudySnapshot snapshot(Long id, StudyStatus status) {

@@ -79,7 +79,7 @@ public class ParticipantController {
      * @return participantes incluídos no estudo
      */
     @GetMapping("/participants")
-    @PreAuthorize("hasAnyRole('COORDINATOR', 'RESEARCHER')")
+    @PreAuthorize("@studyAccess.canReadStudy(#studyId)")
     @Operation(summary = "Lista participantes incluídos no estudo",
             description = "RESEARCHER ou COORDINATOR. Retorna lista vazia quando não há inclusões.",
             responses = {
@@ -102,7 +102,7 @@ public class ParticipantController {
      * @return participante do estudo
      */
     @GetMapping("/participants/{participantId}")
-    @PreAuthorize("hasAnyRole('COORDINATOR', 'RESEARCHER')")
+    @PreAuthorize("@studyAccess.canReadStudy(#studyId)")
     @Operation(summary = "Consulta um participante do estudo",
             description = "RESEARCHER ou COORDINATOR. O participante deve pertencer ao estudo.",
             responses = {

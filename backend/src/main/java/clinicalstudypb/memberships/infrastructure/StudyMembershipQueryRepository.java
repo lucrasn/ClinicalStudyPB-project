@@ -1,7 +1,9 @@
 package clinicalstudypb.memberships.infrastructure;
 
+import clinicalstudypb.memberships.domain.StudyMembershipSummaryView;
 import clinicalstudypb.memberships.domain.StudyMembershipView;
 import clinicalstudypb.memberships.domain.StudyRole;
+import clinicalstudypb.studies.domain.StudyStatus;
 import clinicalstudypb.users.domain.UserRole;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -110,5 +112,123 @@ public class StudyMembershipQueryRepository {
                     WHERE c.user_id = ? AND p.status = 'ACTIVE'
                 )""", Boolean.class, userId);
         return Boolean.TRUE.equals(exists);
+    }
+
+    /**
+     * Indica se existe um estudo cadastrado com o identificador informado.
+     *
+     * @param studyId identificador do estudo
+     * @return {@code true} quando o estudo existe
+     */
+    public boolean studyExists(Long studyId) {
+        Boolean exists = jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM studies WHERE id = ?)",
+                Boolean.class,
+                studyId);
+        return Boolean.TRUE.equals(exists);
+    }
+
+    /**
+     * Verifica se a conta atua como pesquisadora (responsável ou co-pesquisadora) no estudo informado.
+     *
+     * @param userId identificador da conta
+     * @param studyId identificador do estudo
+     * @return {@code true} quando há vínculo {@code RESEARCHER} ou responsabilidade de conta {@code RESEARCHER}
+     */
+    public boolean isResearcherInStudy(Long userId, Long studyId) {
+        Boolean exists = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM study_memberships
+                    WHERE study_id = ? AND user_id = ? AND role = 'RESEARCHER'
+                    UNION ALL
+                    SELECT 1 FROM studies s
+                    JOIN users u ON u.id = s.responsible_user_id
+                    WHERE s.id = ? AND s.responsible_user_id = ? AND u.role = 'RESEARCHER'
+                )""", Boolean.class, studyId, userId, studyId, userId);
+        return Boolean.TRUE.equals(exists);
+    }
+
+    /**
+     * Verifica se a conta é a pesquisadora responsável atual pelo estudo informado.
+     *
+     * @param userId identificador da conta
+     * @param studyId identificador do estudo
+     * @return {@code true} quando a conta é {@code responsible_user_id} com vínculo ou perfil {@code RESEARCHER}
+     */
+    public boolean isResponsibleResearcherInStudy(Long userId, Long studyId) {
+        Boolean exists = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM studies s
+                    JOIN users u ON u.id = s.responsible_user_id
+                    WHERE s.id = ? AND s.responsible_user_id = ?
+                      AND (u.role = 'RESEARCHER'
+                           OR EXISTS (
+                               SELECT 1 FROM study_memberships sm
+                               WHERE sm.study_id = s.id
+                                 AND sm.user_id = s.responsible_user_id
+                                 AND sm.role = 'RESEARCHER'
+                           ))
+                )""", Boolean.class, studyId, userId);
+        return Boolean.TRUE.equals(exists);
+    }
+
+    /**
+     * Lista os identificadores ordenados dos estudos em que a conta possui vínculo {@code RESEARCHER}.
+     *
+     * @param userId identificador da conta
+     * @return lista crescente de {@code studyId}
+     */
+    public List<Long> findResearcherStudyIds(Long userId) {
+        return jdbc.queryForList("""
+                SELECT study_id FROM (
+                    SELECT study_id FROM study_memberships
+                    WHERE user_id = ? AND role = 'RESEARCHER'
+                    UNION
+                    SELECT s.id AS study_id FROM studies s
+                    JOIN users u ON u.id = s.responsible_user_id
+                    WHERE s.responsible_user_id = ? AND u.role = 'RESEARCHER'
+                ) researcher_studies
+                ORDER BY study_id ASC
+                """, Long.class, userId, userId);
+    }
+
+    /**
+     * Lista os vínculos da conta em todos os estudos, ordenados por {@code studyId} crescente.
+     *
+     * @param userId identificador da conta
+     * @return lista ordenada de vínculos resumidos
+     */
+    public List<StudyMembershipSummaryView> findAccountSummaries(Long userId) {
+        return jdbc.query("""
+                SELECT s.id AS study_id,
+                       s.title AS study_title,
+                       s.status AS study_status,
+                       sm.role AS role,
+                       (sm.role = 'RESEARCHER' AND sm.user_id = s.responsible_user_id) AS responsible
+                FROM study_memberships sm
+                JOIN studies s ON s.id = sm.study_id
+                WHERE sm.user_id = ?
+                UNION ALL
+                SELECT s.id AS study_id,
+                       s.title AS study_title,
+                       s.status AS study_status,
+                       'RESEARCHER' AS role,
+                       TRUE AS responsible
+                FROM studies s
+                JOIN users u ON u.id = s.responsible_user_id
+                WHERE s.responsible_user_id = ?
+                  AND u.role = 'RESEARCHER'
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM study_memberships sm
+                      WHERE sm.study_id = s.id AND sm.user_id = s.responsible_user_id
+                  )
+                ORDER BY study_id ASC
+                """, (rs, rowNum) -> new StudyMembershipSummaryView(
+                rs.getLong("study_id"),
+                rs.getString("study_title"),
+                StudyStatus.valueOf(rs.getString("study_status")),
+                StudyRole.valueOf(rs.getString("role")),
+                rs.getBoolean("responsible")), userId, userId);
     }
 }

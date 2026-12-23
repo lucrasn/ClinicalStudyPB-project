@@ -231,11 +231,10 @@ class ParticipantIntegrationTest extends ParticipantIntegrationSupport {
         DatabaseSnapshot before = snapshot();
         mockMvc.perform(post(inclusionPath(study.getId(), next)).header(HttpHeaders.AUTHORIZATION, bearer(token)))
                 .andExpect(status().isForbidden());
-        int expectedRead = role == UserRole.RESEARCHER ? 200 : 403;
         mockMvc.perform(get(studyPath(study.getId()) + "/participants")
-                        .header(HttpHeaders.AUTHORIZATION, bearer(token))).andExpect(status().is(expectedRead));
+                        .header(HttpHeaders.AUTHORIZATION, bearer(token))).andExpect(status().isForbidden());
         mockMvc.perform(get(studyPath(study.getId()) + "/participants/" + participantId)
-                        .header(HttpHeaders.AUTHORIZATION, bearer(token))).andExpect(status().is(expectedRead));
+                        .header(HttpHeaders.AUTHORIZATION, bearer(token))).andExpect(status().isForbidden());
         assertEquals(before, snapshot());
     }
 

@@ -51,7 +51,7 @@ public class WithdrawalRequestController {
      * @return solicitações ordenadas com {@code PENDING} primeiro em FIFO
      */
     @GetMapping
-    @PreAuthorize("hasAnyRole('RESEARCHER', 'COORDINATOR')")
+    @PreAuthorize("@studyAccess.canReadStudy(#studyId)")
     @Operation(summary = "Lista as solicitações de retirada voluntária do estudo (RF20, T29.2)",
             description = "RESEARCHER ou COORDINATOR. Ordenação: PENDING primeiro (FIFO por requestedAt) "
                     + "e demais (COMPLETED, CANCELLED) por requestedAt decrescente, com desempate por id.",

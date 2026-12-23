@@ -1,5 +1,6 @@
 package clinicalstudypb.studies.application;
 
+import clinicalstudypb.memberships.application.StudyAccessService;
 import clinicalstudypb.memberships.application.StudyMembershipSyncService;
 import clinicalstudypb.memberships.domain.StudyMembershipConflictException;
 import clinicalstudypb.memberships.domain.StudyRole;
@@ -48,6 +49,7 @@ public class StudyService {
     private final ObjectProvider<StudyWithdrawalRequestLifecycle> withdrawalRequestLifecycleProvider;
     private final ParticipantLookup participantLookup;
     private final StudyMembershipSyncService membershipSyncService;
+    private final StudyAccessService studyAccessService;
 
     /**
      * Recebe as dependências de persistência e consulta de usuários.
@@ -62,6 +64,7 @@ public class StudyService {
      * @param schedulingLifecycleProvider integração com visitas agendadas
      * @param withdrawalRequestLifecycleProvider integração com solicitações de retirada voluntária
      * @param membershipSyncService sincronização atômica de vínculos por estudo (RF31)
+     * @param studyAccessService escopo contextual de leitura de estudos por pesquisador (RF31)
      */
     public StudyService(StudyRepository studyRepository, UserService userService,
                         StudyStatusHistoryRepository historyRepository, CurrentActor currentActor,
@@ -69,7 +72,8 @@ public class StudyService {
                         ParticipantLookup participantLookup,
                         ObjectProvider<StudySchedulingLifecycle> schedulingLifecycleProvider,
                         ObjectProvider<StudyWithdrawalRequestLifecycle> withdrawalRequestLifecycleProvider,
-                        StudyMembershipSyncService membershipSyncService) {
+                        StudyMembershipSyncService membershipSyncService,
+                        StudyAccessService studyAccessService) {
         this.studyRepository = studyRepository;
         this.userService = userService;
         this.historyRepository = historyRepository;
@@ -80,16 +84,25 @@ public class StudyService {
         this.schedulingLifecycleProvider = schedulingLifecycleProvider;
         this.withdrawalRequestLifecycleProvider = withdrawalRequestLifecycleProvider;
         this.membershipSyncService = membershipSyncService;
+        this.studyAccessService = studyAccessService;
     }
 
     /**
-     * Lista os estudos cadastrados.
+     * Lista os estudos visíveis ao usuário autenticado: todos para {@code COORDINATOR} e apenas
+     * os estudos em que a conta atua como {@code RESEARCHER} nos demais perfis (RF31).
      *
-     * @return estudos encontrados
+     * @return estudos encontrados no escopo do usuário
      */
     @Transactional(readOnly = true)
     public List<Study> listStudies() {
-        return studyRepository.findAll();
+        if (studyAccessService.isCoordinator()) {
+            return studyRepository.findAll();
+        }
+        List<Long> studyIds = studyAccessService.researcherStudyIds();
+        if (studyIds.isEmpty()) {
+            return List.of();
+        }
+        return studyRepository.findByIdInOrderByIdAsc(studyIds);
     }
 
     /**

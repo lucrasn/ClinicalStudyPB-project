@@ -151,7 +151,7 @@ public class ScheduledVisitController {
      * @return agendamento detalhado com cabeçalho {@code ETag}
      */
     @GetMapping("/participants/{participantId}/visits/{visitId}")
-    @PreAuthorize("hasAnyRole('RESEARCHER', 'COORDINATOR')")
+    @PreAuthorize("@studyAccess.canReadStudy(#studyId)")
     @Operation(summary = "Consulta detalhe de visita agendada (RF12, T18.2)",
             description = "RESEARCHER ou COORDINATOR. Retorna 404 se o estudo, participante ou visita não existir.",
             responses = {
@@ -183,7 +183,7 @@ public class ScheduledVisitController {
      * @return agendamentos ordenados por data agendada e identificador
      */
     @GetMapping("/visits")
-    @PreAuthorize("hasAnyRole('RESEARCHER', 'COORDINATOR')")
+    @PreAuthorize("@studyAccess.canReadStudy(#studyId)")
     @Operation(summary = "Lista visitas agendadas do estudo (RF12, T18.2)",
             description = "RESEARCHER ou COORDINATOR. Aceita filtros opcionais status e participantId.",
             responses = {
@@ -212,7 +212,7 @@ public class ScheduledVisitController {
      * @return agendamentos ordenados por data agendada e identificador
      */
     @GetMapping("/participants/{participantId}/visits")
-    @PreAuthorize("hasAnyRole('RESEARCHER', 'COORDINATOR')")
+    @PreAuthorize("@studyAccess.canReadStudy(#studyId)")
     @Operation(summary = "Lista visitas agendadas de um participante (RF12, T18.2)",
             description = "RESEARCHER ou COORDINATOR. Retorna lista vazia quando não há agendamentos.",
             responses = {

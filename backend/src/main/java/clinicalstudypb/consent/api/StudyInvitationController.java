@@ -29,7 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/me/invitations")
-@PreAuthorize("hasRole('PARTICIPANT')")
+@PreAuthorize("@studyAccess.hasParticipantAccess()")
 @Tag(name = "Convites do participante",
         description = "Consulta de convites e registro da decisão de consentimento pelo candidato")
 @SecurityRequirement(name = "bearerAuth")

@@ -61,7 +61,7 @@ public class StudyReportController {
      * @return relatório agregado sem listagem nominal de pacientes
      */
     @GetMapping("/report")
-    @PreAuthorize("hasAnyRole('RESEARCHER', 'COORDINATOR')")
+    @PreAuthorize("@studyAccess.canAccessResearchEndpoints()")
     @Operation(summary = "Gera o relatório simplificado do estudo em JSON (RF22, T31.1)",
             description = "Somente RESEARCHER e COORDINATOR. Retorna exclusivamente agregados gerenciais "
                     + "do estudo com as mesmas definições matemáticas do painel RF21.",
@@ -91,7 +91,7 @@ public class StudyReportController {
      * @return anexo CSV {@code text/csv;charset=UTF-8} com os indicadores agregados
      */
     @GetMapping("/report.csv")
-    @PreAuthorize("hasAnyRole('RESEARCHER', 'COORDINATOR')")
+    @PreAuthorize("@studyAccess.canAccessResearchEndpoints()")
     @Operation(summary = "Exporta o relatório simplificado do estudo em CSV (RF22, T31.1)",
             description = "Somente RESEARCHER e COORDINATOR. Aplica exatamente os mesmos filtros e "
                     + "agregações de GET /api/studies/{studyId}/report com proteção contra CSV formula injection.",
